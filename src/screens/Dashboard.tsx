@@ -1,0 +1,469 @@
+'use client'
+
+import { useMemo } from 'react'
+import { Link, useNavigate } from '@/components/router'
+import { Icons } from '@/components/icons'
+import { useStore } from '@/store/useStore'
+import { useAuth } from '@/store/useAuth'
+import { Card, EmptyState } from '@/components/ui'
+import { MultiLine } from '@/components/charts'
+import {
+  computeStreak,
+  getDayPlan,
+  latestMetric,
+  todayKey,
+  weeklyCompletion,
+} from '@/lib/selectors'
+import { formatShortDate } from '@/lib/utils'
+
+const maskFade: React.CSSProperties = {
+  WebkitMaskImage:
+    'linear-gradient(90deg,transparent 0,#000 22%,#000 82%,transparent 100%),linear-gradient(#000 70%,transparent 100%)',
+  WebkitMaskComposite: 'source-in',
+  maskImage:
+    'linear-gradient(90deg,transparent 0,#000 22%,#000 82%,transparent 100%),linear-gradient(#000 70%,transparent 100%)',
+  maskComposite: 'intersect',
+}
+
+export default function Dashboard() {
+  const state = useStore()
+  const authUser = useAuth((s) => s.user)
+  const navigate = useNavigate()
+  const tKey = todayKey()
+  const today = getDayPlan(state, tKey)
+  const streak = computeStreak(state.workoutLogs)
+  const completion = weeklyCompletion(state)
+  const phase = state.programme.find((w) => w.week === state.currentWeek)
+  const week = state.programme.find((w) => w.week === state.currentWeek)
+  const name = (authUser?.name ?? state.profile.name).split(' ')[0]
+
+  const stat = (metricId: string, fallback: string) => {
+    const l = latestMetric(state, metricId)
+    return l ? `${l.value}` : fallback
+  }
+
+  const statTiles = [
+    { icon: 'Scale' as const, value: `${stat('m-weight', String(state.profile.weightKg))} kg`, label: 'Weight' },
+    { icon: 'ArrowUp' as const, value: stat('m-pullups', state.profile.baselines.pullUps), label: 'Pull-ups' },
+    { icon: 'ArrowDown' as const, value: stat('m-dips', state.profile.baselines.dips), label: 'Dips' },
+    { icon: 'MoveDown' as const, value: stat('m-pushups', state.profile.baselines.pushUps), label: 'Push-ups' },
+    { icon: 'Minus' as const, value: `${stat('m-lsit', String(state.profile.baselines.lSitSeconds))} sec`, label: 'L-Sit' },
+    { icon: 'MoveVertical' as const, value: `${stat('m-wallhs', String(state.profile.baselines.wallHandstandSeconds))} sec`, label: 'Handstand' },
+    { icon: 'Footprints' as const, value: state.profile.baselines.running.split(' ').slice(0, 2).join(' '), label: 'Running' },
+    { icon: 'Trophy' as const, value: `${state.workoutLogs.length}`, label: 'Sessions' },
+  ]
+
+  // Performance chart — real strength metrics over time
+  const perfData = useMemo(() => {
+    const ids = [
+      { id: 'm-pullups', key: 'Pull-ups' },
+      { id: 'm-dips', key: 'Dips' },
+      { id: 'm-pushups', key: 'Push-ups' },
+    ]
+    const dates = new Set<string>()
+    for (const { id } of ids)
+      state.metricEntries.filter((e) => e.metricId === id).forEach((e) => dates.add(e.date))
+    const sorted = [...dates].sort()
+    if (sorted.length < 2) return []
+    return sorted.map((d) => {
+      const row: Record<string, unknown> = { label: formatShortDate(d) }
+      for (const { id, key } of ids) {
+        const e = state.metricEntries.find((x) => x.metricId === id && x.date === d)
+        if (e) row[key] = e.value
+      }
+      return row
+    })
+  }, [state.metricEntries])
+
+  // Skill rings
+  const skillRings = state.skills.slice(0, 5).map((sk) => {
+    const idx = sk.progressions.findIndex((p) => p.id === sk.currentProgressionId)
+    const pct = Math.round(((idx + 1) / sk.progressions.length) * 100)
+    return { name: sk.name, pct, id: sk.id }
+  })
+
+  // Nutrition today
+  const nut = useMemo(() => {
+    const todayISOstr = new Date().toISOString().slice(0, 10)
+    const meals = state.meals.filter((m) => m.date === todayISOstr)
+    const sum = (k: 'calories' | 'proteinG' | 'carbsG' | 'fatG') => meals.reduce((a, m) => a + m[k], 0)
+    const t = state.nutritionTargets
+    return {
+      cal: Math.round(sum('calories')), calT: t.calories,
+      p: Math.round(sum('proteinG')), pT: t.proteinG,
+      c: Math.round(sum('carbsG')), cT: t.carbsG,
+      f: Math.round(sum('fatG')), fT: t.fatG,
+      pct: Math.min(100, Math.round((sum('calories') / (t.calories || 1)) * 100)),
+    }
+  }, [state.meals, state.nutritionTargets])
+
+  // Recovery
+  const recent = [...state.recovery].sort((a, b) => a.date.localeCompare(b.date)).slice(-16)
+  const lastRec = state.recovery.length ? [...state.recovery].sort((a, b) => b.date.localeCompare(a.date))[0] : null
+
+  // Milestones
+  const nextMilestone = state.milestones.find((m) => !m.achieved)
+  const achievedPct = Math.round((state.milestones.filter((m) => m.achieved).length / state.milestones.length) * 100)
+
+  const hour = new Date().getHours()
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      {/* ===================== HERO ===================== */}
+      <section className="relative isolate min-h-[230px]">
+        <div
+          className="pointer-events-none absolute right-0 top-[-40px] z-0 w-[min(560px,62%)] lg:right-10"
+          style={maskFade}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/athlete/hero-planche.jpg"
+            alt=""
+            className="w-full"
+            style={{ filter: 'grayscale(1) contrast(1.08) brightness(0.95)' }}
+          />
+        </div>
+
+        <div className="relative z-10 max-w-xl pt-2">
+          <h1 className="text-3xl font-bold leading-tight tracking-tight sm:text-[40px]">
+            {hour < 12 ? 'Good morning' : hour < 17 ? 'Welcome back'  : 'Good evening'},{' '}
+            <em className="not-italic text-lime">{name}!</em>
+          </h1>
+          <h2 className="mt-1.5 text-xl font-medium text-[#D5D8DA] sm:text-2xl">Train. Progress. Achieve.</h2>
+          <div className="mt-3.5 inline-block rounded-[20px] bg-gradient-to-b from-lime-300 to-lime-500 px-4 py-1.5 text-sm font-bold text-lime-on">
+            Week {state.currentWeek} of 12 <span className="mx-2">•</span> Phase {phase?.phase}: {phase?.phaseName}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-3">
+            <div className="flex h-16 items-center gap-3.5 rounded-xl border border-line bg-ink-600/85 px-4 backdrop-blur">
+              <Icons.Flame size={30} className="text-ember" fill="currentColor" />
+              <div>
+                <div className="text-[13px] text-[#C8CBCD]">Streak</div>
+                <div className="text-lg font-bold">{streak} Days</div>
+              </div>
+            </div>
+            <div className="flex h-16 items-center gap-3.5 rounded-xl border border-line bg-ink-600/85 px-4 backdrop-blur">
+              <span className="grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-lime text-lime">
+                <Icons.Check size={16} strokeWidth={3} />
+              </span>
+              <div>
+                <div className="text-[13px] text-[#C8CBCD]">Weekly Completion</div>
+                <div className="text-lg font-bold">{completion}%</div>
+                <div className="mt-1 h-1 w-28 overflow-hidden rounded bg-[#2b2f31]">
+                  <div className="h-full rounded bg-lime transition-all duration-700" style={{ width: `${completion}%` }} />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================== STAT TILES ===================== */}
+      <section className="relative z-[2] grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
+        {statTiles.map((s) => {
+          const Icon = Icons[s.icon] as React.ElementType
+          return (
+            <div
+              key={s.label}
+              className="rounded-xl border border-line bg-gradient-to-b from-[#171A1B] to-[#101213] p-4 transition hover:-translate-y-0.5 hover:border-lime/30"
+            >
+              <Icon size={25} className="text-lime" strokeWidth={2} />
+              <div className="mt-3 whitespace-nowrap text-xl font-bold tracking-tight">{s.value}</div>
+              <div className="mt-0.5 text-[13px] text-[#BFC3C5]">{s.label}</div>
+            </div>
+          )
+        })}
+      </section>
+
+      {/* ===================== ROW 2 ===================== */}
+      <section className="grid gap-3.5 lg:grid-cols-[1.4fr_1fr_1.4fr]">
+        {/* Today's workout */}
+        <Card className="relative overflow-hidden p-5">
+          {!today?.isRest && (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/athlete/hero-planche.jpg"
+                alt=""
+                className="pointer-events-none absolute -right-16 bottom-0 z-0 w-80 opacity-50"
+                style={{ filter: 'grayscale(1) brightness(0.9)', WebkitMaskImage: 'linear-gradient(90deg,transparent 5%,#000 60%)', maskImage: 'linear-gradient(90deg,transparent 5%,#000 60%)' }}
+              />
+              <div className="absolute inset-0 z-0 bg-gradient-to-r from-ink-700 via-ink-700/70 to-transparent" />
+            </>
+          )}
+          <div className="relative z-10">
+            <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+              <Icons.ClipboardCheck size={20} className="text-lime" /> Today&apos;s Workout
+              <time className="ml-auto text-xs font-normal text-[#C6C9CB]">{new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time>
+            </h3>
+            {today?.isRest ? (
+              <div className="pt-6">
+                <h4 className="text-xl font-bold">Rest Day</h4>
+                <p className="mt-2 text-[13px] text-[#D0D3D5]">Recovery drives adaptation. Prioritise sleep, mobility and nutrition.</p>
+                <button onClick={() => navigate('/recovery')} className="mt-6 inline-flex h-[42px] items-center gap-2 rounded-[10px] border border-line-strong bg-ink-600 px-6 text-sm font-semibold">
+                  <Icons.HeartPulse size={16} /> Log recovery
+                </button>
+              </div>
+            ) : (
+              <>
+                <h4 className="mt-8 text-[21px] font-bold tracking-tight">{today?.title}</h4>
+                <p className="mt-2.5 text-[13px] text-[#D0D3D5]">Focus: {today?.focus}</p>
+                <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#C9CCCE]">
+                  <Icons.Clock size={15} className="text-lime" /> ~ {state.profile.sessionMinutes} min
+                  <span className="text-muted-soft">•</span>
+                  <Icons.List size={15} className="text-lime" /> {today?.exercises.length} Exercises
+                  <span className="text-muted-soft">•</span>
+                  <Icons.Target size={15} className="text-lime" /> {[...new Set(today?.exercises.map((e) => e.skillTag).filter(Boolean))][0] ?? 'Strength'}
+                </div>
+                <button onClick={() => navigate('/today')} className="mt-5 inline-flex h-[42px] items-center gap-2.5 rounded-[10px] bg-gradient-to-b from-lime-300 to-lime-500 px-6 text-sm font-bold text-lime-on shadow-go transition hover:-translate-y-px hover:brightness-105">
+                  Start Workout <Icons.Play size={14} fill="currentColor" />
+                </button>
+              </>
+            )}
+          </div>
+        </Card>
+
+        {/* Weekly schedule */}
+        <Card className="p-5">
+          <h3 className="flex items-center text-[15px] font-semibold">
+            Weekly Schedule
+            <Link to="/plan" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
+              View Full Plan <Icons.ArrowRight size={14} />
+            </Link>
+          </h3>
+          <ul className="mt-3 space-y-0.5">
+            {state.plan.map((d) => {
+              const done = week?.completedDays[d.key]
+              const isToday = d.key === tKey
+              const state_ = d.isRest ? 'rest' : done ? 'done' : isToday ? 'cur' : 'todo'
+              return (
+                <li key={d.key} className={`flex items-center gap-3 rounded-lg px-1 text-[13px] ${state_ === 'cur' ? 'bg-lime/[0.12] text-lime ring-1 ring-inset ring-lime/25' : ''}`} style={{ height: 29 }}>
+                  <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${state_ === 'done' ? 'bg-lime text-lime-on' : state_ === 'cur' ? 'border-2 border-lime' : state_ === 'rest' ? 'text-[#9a9fa2]' : 'border-2 border-[#5a6063]'}`}>
+                    {state_ === 'done' && <Icons.Check size={12} strokeWidth={3.4} />}
+                    {state_ === 'rest' && <Icons.Moon size={13} />}
+                    {state_ === 'cur' && <span className="h-[7px] w-[7px] rounded-full bg-lime" />}
+                  </span>
+                  <span className={`w-9 ${state_ === 'cur' ? 'text-lime' : 'text-[#C9CCCE]'}`}>{d.label.slice(0, 3)}</span>
+                  <span className={state_ === 'done' ? 'text-[#A6F05A]' : ''}>{d.title}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+
+        {/* Performance overview */}
+        <Card className="p-5">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.TrendingUp size={20} className="text-lime" /> Performance Overview
+            <Link to="/progress" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
+              Details <Icons.ArrowRight size={14} />
+            </Link>
+          </h3>
+          <div className="mt-2">
+            {perfData.length ? (
+              <MultiLine
+                data={perfData}
+                height={180}
+                series={[
+                  { key: 'Pull-ups', name: 'Pull-ups', color: '#80F02A' },
+                  { key: 'Dips', name: 'Dips', color: '#3B8CF5' },
+                  { key: 'Push-ups', name: 'Push-ups', color: '#A35CF2' },
+                ]}
+              />
+            ) : (
+              <EmptyState icon="LineChart" title="No strength data yet" description="Log pull-ups, dips or push-ups in the Progress tracker to see your trend." />
+            )}
+          </div>
+        </Card>
+      </section>
+
+      {/* ===================== ROW 3 ===================== */}
+      <section className="grid gap-3.5 lg:grid-cols-[1.3fr_1fr_1fr]">
+        {/* Skill development */}
+        <Card className="p-5">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.Sparkles size={20} className="text-lime" /> Skill Development
+            <Link to="/skills" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
+              View All <Icons.ArrowRight size={14} />
+            </Link>
+          </h3>
+          <div className="mt-4 flex justify-between gap-2">
+            {skillRings.map((s) => (
+              <Link key={s.id} to={`/skills/${s.id}`} className="flex min-w-0 flex-col items-center gap-1 text-center text-xs text-[#D2D5D7]">
+                <Ring pct={s.pct} />
+                <span className="mt-1 truncate">{s.name}</span>
+                <span className="font-semibold text-lime">{s.pct}%</span>
+              </Link>
+            ))}
+          </div>
+        </Card>
+
+        {/* Nutrition today */}
+        <Card className="p-5">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.Apple size={20} className="text-lime" /> Nutrition Today
+            <Link to="/nutrition" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
+              Details <Icons.ArrowRight size={14} />
+            </Link>
+          </h3>
+          <div className="mt-3 flex items-center gap-5">
+            <Ring pct={nut.pct} size={82} stroke={7} big />
+            <div className="min-w-0 flex-1">
+              <MacroRow color="#6D7EE8" label="Protein" value={`${nut.p} / ${nut.pT} g`} />
+              <MacroRow color="#3B8CF5" label="Carbs" value={`${nut.c} / ${nut.cT} g`} />
+              <MacroRow color="#80F02A" label="Fats" value={`${nut.f} / ${nut.fT} g`} />
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-[#D9DCDE]">
+                <Icons.Flame size={14} className="text-ember" fill="currentColor" /> ~ {nut.cal.toLocaleString()} / {nut.calT.toLocaleString()} kcal
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        {/* Recovery */}
+        <Card className="p-5">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.HeartPulse size={20} className="text-lime" /> Recovery
+            {lastRec && (
+              <span className="ml-auto flex items-center gap-1.5 rounded-lg border border-lime/25 bg-lime/[0.12] px-2.5 py-1 text-xs font-semibold text-lime">
+                <Icons.Trophy size={13} /> {lastRec.readiness >= 4 ? 'Good' : lastRec.readiness >= 3 ? 'Okay' : 'Low'}
+              </span>
+            )}
+          </h3>
+          {lastRec ? (
+            <div className="mt-3.5 flex gap-4">
+              <dl className="shrink-0 space-y-0 text-xs">
+                <KV k="Sleep" v={`${lastRec.sleepHours}h`} />
+                <KV k="Readiness" v={`${lastRec.readiness}/5`} />
+                <KV k="Soreness" v={lastRec.soreness <= 2 ? 'Low' : lastRec.soreness <= 3 ? 'Mod' : 'High'} />
+              </dl>
+              <div className="flex flex-1 items-end gap-1" style={{ height: 72 }}>
+                {recent.map((r, i) => (
+                  <div key={i} className="flex-1 rounded-sm bg-gradient-to-t from-lime-500 to-lime-300" style={{ height: `${(r.readiness / 5) * 100}%` }} title={`${r.readiness}/5`} />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <EmptyState icon="HeartPulse" title="No recovery logged" description="Log today's readiness." />
+          )}
+        </Card>
+      </section>
+
+      {/* ===================== ROW 4 ===================== */}
+      <section className="grid gap-3 lg:grid-cols-3">
+        {/* 12-week programme */}
+        <Card className="p-4">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.Layers size={20} className="text-lime" /> 12-Week Programme
+            <span className="ml-auto text-xs font-normal text-[#D0D3D5]">Week {state.currentWeek} / 12</span>
+          </h3>
+          <div className="mt-3.5 flex h-[7px] gap-0.5">
+            {state.programme.map((w) => (
+              <span key={w.week} className={`flex-1 rounded-[1px] ${w.week < state.currentWeek ? 'bg-[#6FDC20]' : w.week === state.currentWeek ? 'bg-lime-300 shadow-[0_0_10px_rgba(161,255,66,0.45)]' : 'bg-[#272B2D]'}`} />
+            ))}
+          </div>
+          <div className="mt-3.5 flex text-[11.5px] leading-tight text-[#C8CBCD]">
+            <PhaseCol title="Phase 1" sub="Weeks 1-4" name="Foundation" active={phase?.phase === 1} />
+            <PhaseCol title="Phase 2" sub="Weeks 5-8" name="Strength & Skills" active={phase?.phase === 2} />
+            <PhaseCol title="Phase 3" sub="Weeks 9-12" name="Consolidation" active={phase?.phase === 3} />
+          </div>
+        </Card>
+
+        {/* Next milestone */}
+        <Card className="relative overflow-hidden p-4">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/athlete/milestone-muscleup.jpg" alt="" className="pointer-events-none absolute right-0 top-0 z-0 h-full w-[56%] object-cover" style={{ filter: 'grayscale(1) brightness(0.85)', WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 55%)', maskImage: 'linear-gradient(90deg,transparent,#000 55%)' }} />
+          <div className="absolute inset-0 z-0 bg-gradient-to-r from-ink-700 via-ink-700/70 to-transparent" />
+          <div className="relative z-10">
+            <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+              <Icons.Trophy size={20} className="text-[#F4A81C]" /> Next Milestone
+            </h3>
+            <h4 className="mt-2.5 text-[21px] font-bold">{nextMilestone?.title ?? 'All milestones achieved!'}</h4>
+            <div className="mt-2 flex items-center gap-3.5">
+              <b className="text-[23px] font-bold text-lime">{achievedPct}%</b>
+              <div className="h-1.5 w-2/5 overflow-hidden rounded bg-[#262A2C]">
+                <div className="h-full rounded bg-gradient-to-r from-lime-500 to-lime-300" style={{ width: `${achievedPct}%` }} />
+              </div>
+            </div>
+            <Link to="/roadmap" className="mt-2 inline-block text-xs text-[#C6C9CB] hover:text-lime">Roadmap journey →</Link>
+          </div>
+        </Card>
+
+        {/* Roadmap */}
+        <Card className="p-4">
+          <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
+            <Icons.Map size={20} className="text-lime" /> Long-Term Roadmap
+            <Link to="/roadmap" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
+              View <Icons.ArrowRight size={14} />
+            </Link>
+          </h3>
+          <div className="relative mt-4 flex justify-between px-1.5">
+            <span className="absolute left-[12%] right-[12%] top-[11px] h-0.5 rounded bg-gradient-to-r from-lime-500 to-[#2e6a12]" />
+            {[
+              { b: 'Year 1', s: 'Foundation' },
+              { b: 'Year 2', s: 'Advanced' },
+              { b: 'Year 3', s: 'Academy' },
+              { b: 'Year 4+', s: 'Pro', star: true },
+            ].map((n, i) => (
+              <div key={i} className="relative w-20 text-center text-[11.5px] leading-tight text-[#CDD0D2]">
+                <div className={`mx-auto mb-2.5 grid h-6 w-6 place-items-center rounded-full border-2 border-lime ${n.star ? 'bg-lime' : 'bg-[#0c150a]'} ${i === 1 ? 'shadow-[0_0_0_4px_rgba(128,240,42,0.14),0_0_16px_rgba(128,240,42,0.55)]' : ''}`}>
+                  {n.star ? <Icons.Star size={13} className="text-lime-on" fill="currentColor" /> : <span className="h-[7px] w-[7px] rounded-full bg-lime" />}
+                </div>
+                <b className="block font-medium text-white">{n.b}</b>
+                {n.s}
+              </div>
+            ))}
+          </div>
+        </Card>
+      </section>
+    </div>
+  )
+}
+
+function Ring({ pct, size = 60, stroke = 5, big }: { pct: number; size?: number; stroke?: number; big?: boolean }) {
+  const r = (size - stroke * 2) / 2
+  const c = 2 * Math.PI * r
+  return (
+    <div className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
+      <svg className="absolute inset-0 -rotate-90" width={size} height={size}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#252A27" strokeWidth={stroke} />
+        <circle
+          cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#80F02A" strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)}
+          style={{ transition: 'stroke-dashoffset 1.3s cubic-bezier(.2,.7,.2,1)', filter: 'drop-shadow(0 0 4px rgba(128,240,42,0.35))' }}
+        />
+      </svg>
+      <b className={big ? 'text-[22px] font-bold' : 'text-[12.5px] font-semibold'}>{pct}%</b>
+      {big && <small className="absolute bottom-3 text-[11px] text-[#D0D3D5]">Target</small>}
+    </div>
+  )
+}
+
+function MacroRow({ color, label, value }: { color: string; label: string; value: string }) {
+  return (
+    <div className="flex h-[23px] items-center gap-2 text-[12.5px] text-[#D2D5D7]">
+      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
+      {label}
+      <em className="ml-auto whitespace-nowrap font-medium not-italic text-[#F1F3F4]">{value}</em>
+    </div>
+  )
+}
+
+function KV({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex h-[27px] items-center justify-between gap-6 text-[#D2D5D7]">
+      <dt>{k}</dt>
+      <dd className="font-semibold text-[#F1F3F4]">{v}</dd>
+    </div>
+  )
+}
+
+function PhaseCol({ title, sub, name, active }: { title: string; sub: string; name: string; active?: boolean }) {
+  return (
+    <div className="flex-1 pr-1.5">
+      <b className={`block text-xs font-semibold ${active ? 'text-lime' : 'text-white'}`}>{title}</b>
+      {sub}
+      <br />
+      {name}
+    </div>
+  )
+}

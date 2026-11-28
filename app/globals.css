@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink-900 text-white font-sans antialiased;
+  background-image: radial-gradient(1100px 520px at 72% -8%, #171a17 0%, transparent 62%);
+  background-attachment: fixed;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.16);
+  background-clip: padding-box;
+}
+
+@layer components {
+  .card {
+    @apply rounded-[14px] border border-line shadow-card;
+    background: linear-gradient(#151719, #101213);
+  }
+  .card-hover {
+    @apply transition-all duration-200 hover:border-line-strong;
+  }
+  .stat-value {
+    @apply font-mono font-bold tracking-tight;
+  }
+  .label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted;
+  }
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime/60 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-900;
+  }
+  .input-base {
+    @apply w-full rounded-xl border border-line bg-ink-800 px-3.5 py-2.5 text-sm text-white
+      placeholder:text-muted-soft transition focus-ring focus-visible:border-lime/40;
+  }
+  .scroll-area {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  }
+}
+
+/* Recharts tweaks */
+.recharts-cartesian-axis-tick-value {
+  font-size: 11px;
+}
+.recharts-tooltip-wrapper:focus {
+  outline: none;
+}
+
+/* Number input: hide spinners */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}
