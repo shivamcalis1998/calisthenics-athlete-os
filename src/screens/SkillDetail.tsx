@@ -1,250 +1,149 @@
 'use client'
 
-import { useState } from 'react'
+// ============================================================================
+// Skill Detail — backend-driven (/api/skills), cached, autosaves. Edit the
+// current rung, personal record, progress %, notes and training history.
+// Saving replaces the whole skills array (how /api/skills PUT works).
+// ============================================================================
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from '@/components/router'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { Visual } from '@/components/Pose'
 import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, CardHeader, Button, Badge, Input, Select, Field, Textarea, LevelPill, EmptyState } from '@/components/ui'
-import { AreaTrend } from '@/components/charts'
+import { Card, CardHeader, Button, Input, Textarea, Badge, RingProgress, EmptyState, PageSkeleton } from '@/components/ui'
 import { toast } from '@/components/Toast'
-import { SKILL_LEVELS } from '@/store/types'
-import { formatDate, formatShortDate, todayISO } from '@/lib/utils'
+
+interface SkillHist { d: string; t: string }
+interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; hist: SkillHist[] }
 
 export default function SkillDetail() {
-  const { id } = useParams()
-  const skill = useStore((s) => s.skills.find((sk) => sk.id === id))
-  const { updateSkill, addSkillEntry, deleteSkillEntry } = useStore()
+  const { id } = useParams<{ id: string }>()
+  const [skills, setSkills] = useState<Skill[]>(() => cacheGet<Skill[]>('skills') ?? [])
+  const [loading, setLoading] = useState(() => !cacheHas('skills'))
+  const [histText, setHistText] = useState('')
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [holdSeconds, setHoldSeconds] = useState('')
-  const [reps, setReps] = useState('')
-  const [note, setNote] = useState('')
-  const [confirmProg, setConfirmProg] = useState<string | null>(null)
+  const load = useCallback(async () => {
+    try { const r = await api.getSkills(); const s = (r.skills ?? []) as Skill[]; setSkills(s); cacheSet('skills', s) }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
 
+  const scheduleSave = (arr: Skill[]) => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => { api.saveSkills(arr).catch(() => toast.error('Could not save')) }, 700)
+  }
+  const apply = (fn: (s: Skill) => Skill) => setSkills((prev) => {
+    const next = prev.map((s) => (s.id === id ? fn(s) : s))
+    cacheSet('skills', next); scheduleSave(next); return next
+  })
+  const update = (patch: Partial<Skill>) => apply((s) => ({ ...s, ...patch }))
+
+  if (loading && skills.length === 0) return <PageSkeleton chips={0} cards={3} columns={2} />
+
+  const skill = skills.find((s) => s.id === id)
   if (!skill) {
-    return (
-      <div className="animate-fade-in">
-        <EmptyState icon="SearchX" title="Skill not found" action={<Link to="/skills"><Button variant="outline">Back to Skills Lab</Button></Link>} />
-      </div>
-    )
+    return <div className="animate-fade-in"><Card className="p-8"><EmptyState icon="SearchX" title="Skill not found" description="It may have been removed." action={<Link to="/skills" className="text-sm font-semibold text-lime">← Back to Skills Lab</Link>} /></Card></div>
   }
-
-  const Icon = (Icons[skill.icon as keyof typeof Icons] as React.ElementType) ?? Icons.Sparkles
-  const progIndex = skill.progressions.findIndex((p) => p.id === skill.currentProgressionId)
-
-  const chartData = [...skill.history]
-    .filter((h) => h.holdSeconds || h.reps)
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((h) => ({ label: formatShortDate(h.date), value: h.holdSeconds ?? h.reps ?? 0 }))
-
-  const logEntry = () => {
-    const h = holdSeconds ? Number(holdSeconds) : undefined
-    const r = reps ? Number(reps) : undefined
-    if (!h && !r) return toast.error('Enter a hold or rep count')
-    addSkillEntry(skill.id, {
-      date: todayISO(),
-      progressionId: skill.currentProgressionId,
-      holdSeconds: h,
-      reps: r,
-      note: note.trim() || undefined,
-    })
-    setHoldSeconds(''); setReps(''); setNote('')
-    toast.success('Progress logged')
-  }
-
-  const selectProgression = (pid: string) => {
-    const newIdx = skill.progressions.findIndex((p) => p.id === pid)
-    // Confirm before advancing to a harder progression (safety)
-    if (newIdx > progIndex && skill.cautions) {
-      setConfirmProg(pid)
-    } else {
-      updateSkill(skill.id, { currentProgressionId: pid })
-    }
+  const cur = skill.cur
+  const addHist = () => {
+    const t = histText.trim(); if (!t) return
+    apply((s) => ({ ...s, hist: [...s.hist, { d: new Date().toISOString().slice(0, 10), t }] }))
+    setHistText(''); toast.success('Added to history')
   }
 
   return (
-    <div className="animate-fade-in space-y-6">
-      <Link to="/skills" className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-white">
-        <Icons.ChevronLeft size={14} /> Skills Lab
-      </Link>
+    <div className="animate-fade-in pb-16">
+      <Link to="/skills" className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-white"><Icons.ChevronLeft size={16} /> Skills Lab</Link>
+      <div className="mb-5">
+        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
+        <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? '—'} · {skill.pct}% progress</p>
+      </div>
 
-      {/* Header */}
-      <Card className="relative overflow-hidden p-6">
-        <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-lime/10 blur-3xl" />
-        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-lime/12 text-lime">
-              <Icon size={26} />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold text-white">{skill.name}</h1>
-                <Badge tone="muted">{skill.category}</Badge>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Hero visual */}
+        <Card className="relative overflow-hidden lg:row-span-2">
+          <div className="relative h-56 bg-gradient-to-b from-ink-600 to-ink-800 [&>div]:h-full [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_svg]:h-full [&_svg]:w-full sm:h-72">
+            <Visual vis={skill.vis ?? ''} alt={skill.name} />
+            <div className="absolute inset-0 bg-gradient-to-t from-ink-800 via-transparent to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 flex items-end justify-between p-4">
+              <div>
+                <Badge tone="lime">Level {cur + 1} / {skill.steps.length}</Badge>
+                <h2 className="mt-1.5 text-xl font-bold text-white">{skill.steps[cur] ?? '—'}</h2>
               </div>
-              <p className="mt-1 max-w-lg text-sm text-muted">{skill.description}</p>
+              <RingProgress value={skill.pct} size={78} stroke={8} label={`${skill.pct}%`} />
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            {skill.bestHoldSeconds ? <Stat label="Best hold" value={`${skill.bestHoldSeconds}s`} /> : null}
-            {skill.bestReps ? <Stat label="Best reps" value={`${skill.bestReps}`} /> : null}
-          </div>
-        </div>
-      </Card>
+        </Card>
 
-      {skill.cautions && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5 text-xs text-amber-200/90">
-          <Icons.ShieldAlert size={16} className="mt-0.5 shrink-0 text-amber-400" />
-          <span><span className="font-semibold">Safety:</span> {skill.cautions}</span>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Progression ladder */}
-        <Card className="lg:col-span-2">
-          <CardHeader title="Progression ladder" icon="ListOrdered" subtitle="Tap a step to set it as your current focus" />
-          <div className="space-y-1.5 px-5 pb-5 pt-4">
-            {skill.progressions.map((p, i) => {
-              const isCurrent = p.id === skill.currentProgressionId
-              const isPast = i < progIndex
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => selectProgression(p.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition focus-ring ${
-                    isCurrent ? 'border-lime/40 bg-lime/5' : 'border-line bg-ink-800/40 hover:bg-ink-600'
-                  }`}
-                >
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold ${
-                    isPast ? 'bg-lime/15 text-lime' : isCurrent ? 'bg-lime text-ink-900' : 'bg-ink-500 text-muted'
-                  }`}>
-                    {isPast ? <Icons.Check size={14} /> : i + 1}
+        <Card className="p-5">
+          <CardHeader title="Progression ladder" subtitle="Tap a step to set your current level" icon="ListOrdered" className="px-0 pt-0" />
+          <ol className="mt-4 space-y-1.5">
+            {skill.steps.map((st, i) => (
+              <li key={st}>
+                <button onClick={() => update({ cur: i })}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line hover:border-line-strong hover:bg-ink-600'}`}>
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < cur ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
+                    {i < cur ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
                   </span>
-                  <span className={`flex-1 text-sm ${isCurrent ? 'font-semibold text-white' : 'text-muted'}`}>{p.name}</span>
-                  {isCurrent && <Badge tone="lime">Current</Badge>}
+                  <span className="flex-1 text-sm font-medium text-white">{st}</span>
+                  {i === cur ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
                 </button>
-              )
-            })}
+              </li>
+            ))}
+          </ol>
+        </Card>
+
+        {/* Stats */}
+        <Card className="p-5">
+          <CardHeader title="Skill stats" icon="Gauge" className="px-0 pt-0" />
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label mb-1.5 block">Personal record</span>
+              <Input value={skill.pr} onChange={(e) => update({ pr: e.target.value })} placeholder="e.g. 8 sec" />
+            </label>
+            <div>
+              <span className="label mb-1.5 block">Next progression</span>
+              <div className="flex h-10 items-center text-sm font-medium text-white">{skill.steps[cur + 1] || 'Mastered 🎉'}</div>
+            </div>
+            <div className="sm:col-span-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="label">Skill progress</span>
+                <span className="text-sm font-bold text-lime">{skill.pct}%</span>
+              </div>
+              <input type="range" min={0} max={100} value={skill.pct} onChange={(e) => update({ pct: Number(e.target.value) })}
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-ink-500 accent-lime" />
+            </div>
           </div>
         </Card>
 
-        {/* Level + log */}
-        <div className="space-y-6">
-          <Card>
-            <CardHeader title="Your level" icon="Gauge" />
-            <div className="px-5 pb-5 pt-4">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-sm text-muted">Current</span>
-                <LevelPill level={skill.level} />
-              </div>
-              <Field label="Set level (based on real progress)">
-                <Select value={skill.level} onChange={(e) => updateSkill(skill.id, { level: e.target.value as typeof skill.level })}>
-                  {SKILL_LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
-                </Select>
-              </Field>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="Log progress" icon="PlusCircle" />
-            <div className="space-y-3 px-5 pb-5 pt-4">
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Hold (s)">
-                  <Input type="number" min={0} value={holdSeconds} onChange={(e) => setHoldSeconds(e.target.value)} placeholder="e.g. 12" />
-                </Field>
-                <Field label="Reps">
-                  <Input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="e.g. 5" />
-                </Field>
-              </div>
-              <Field label="Note">
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="How it felt…" />
-              </Field>
-              <Button variant="primary" icon="Check" className="w-full" onClick={logEntry}>Save entry</Button>
-            </div>
-          </Card>
-        </div>
-      </div>
-
-      {/* Chart + history */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader title="Progress over time" icon="LineChart" />
-          <div className="px-3 pb-4 pt-2">
-            <AreaTrend data={chartData} />
-          </div>
+        {/* Notes */}
+        <Card className="p-5">
+          <CardHeader title="Notes" icon="StickyNote" className="px-0 pt-0" />
+          <Textarea className="mt-4" rows={4} value={skill.note} onChange={(e) => update({ note: e.target.value })} placeholder="Cues, form notes, reminders…" />
         </Card>
 
-        <Card>
-          <CardHeader title="Training history" icon="History" />
-          <div className="px-5 pb-5 pt-4">
-            {skill.history.length === 0 ? (
-              <EmptyState icon="History" title="No entries yet" description="Log a hold or rep count to start building your history." />
-            ) : (
-              <div className="scroll-area max-h-72 space-y-2 overflow-y-auto">
-                {skill.history.map((h) => {
-                  const prog = skill.progressions.find((p) => p.id === h.progressionId)
-                  return (
-                    <div key={h.id} className="flex items-center gap-3 rounded-xl border border-line bg-ink-800/40 px-3.5 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-sm text-white">
-                          <span className="font-mono font-semibold text-lime">
-                            {h.holdSeconds ? `${h.holdSeconds}s` : ''}{h.holdSeconds && h.reps ? ' · ' : ''}{h.reps ? `${h.reps} reps` : ''}
-                          </span>
-                          <span className="truncate text-xs text-muted">{prog?.name}</span>
-                        </div>
-                        <div className="text-[11px] text-muted-soft">{formatDate(h.date)}{h.note ? ` — ${h.note}` : ''}</div>
-                      </div>
-                      <button onClick={() => deleteSkillEntry(skill.id, h.id)} className="rounded-md p-1.5 text-muted hover:bg-red-500/15 hover:text-red-300 focus-ring">
-                        <Icons.Trash2 size={14} />
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+        {/* History */}
+        <Card className="p-5">
+          <CardHeader title="Training history" icon="History" className="px-0 pt-0" />
+          <form onSubmit={(e) => { e.preventDefault(); addHist() }} className="mt-4 flex gap-2">
+            <Input value={histText} onChange={(e) => setHistText(e.target.value)} placeholder="e.g. Held tuck planche 6 sec" />
+            <Button type="submit" variant="secondary" icon="Plus">Add</Button>
+          </form>
+          {skill.hist.length ? (
+            <ul className="mt-4 space-y-1.5">
+              {[...skill.hist].reverse().map((x, i) => (
+                <li key={i} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
+                  <span className="shrink-0 text-xs text-muted-soft">{x.d}</span>
+                  <span className="min-w-0 flex-1 text-white">{x.t}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-xs text-muted-soft">No history yet. Add a note after a session.</p>}
         </Card>
       </div>
-
-      {/* Notes */}
-      <Card>
-        <CardHeader title="Personal notes" icon="StickyNote" />
-        <div className="px-5 pb-5 pt-4">
-          <Textarea
-            value={skill.notes}
-            onChange={(e) => updateSkill(skill.id, { notes: e.target.value })}
-            placeholder="Cues, mobility needs, video links, coaching feedback…"
-            className="min-h-[100px]"
-          />
-        </div>
-      </Card>
-
-      {/* Confirm harder progression */}
-      {confirmProg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setConfirmProg(null)} />
-          <Card className="relative z-10 w-full max-w-sm p-5">
-            <div className="mb-3 flex items-center gap-2 text-amber-300">
-              <Icons.ShieldAlert size={18} /> <span className="font-semibold">Advance progression?</span>
-            </div>
-            <p className="text-sm text-muted">{skill.cautions}</p>
-            <p className="mt-2 text-sm text-white">Only advance when your current step is solid. Confirm you're ready.</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setConfirmProg(null)}>Cancel</Button>
-              <Button variant="primary" onClick={() => { updateSkill(skill.id, { currentProgressionId: confirmProg }); setConfirmProg(null); toast.success('Progression updated') }}>
-                I'm ready
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-ink-800/60 px-4 py-2.5 text-center">
-      <div className="stat-value text-lg text-white">{value}</div>
-      <div className="text-[10px] uppercase tracking-wide text-muted">{label}</div>
     </div>
   )
 }

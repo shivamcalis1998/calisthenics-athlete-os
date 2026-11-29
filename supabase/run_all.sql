@@ -1,0 +1,37 @@
+-- ============================================================================
+-- run_all.sql — apply the whole schema + seeds in order.
+-- Use with psql (local or Supabase connection string):
+--   psql "$SUPABASE_DB_URL" -f supabase/run_all.sql
+-- The Supabase dashboard SQL editor does NOT support \i — there, open each
+-- file below in this order and run it. See supabase/README.md.
+-- ============================================================================
+
+\set ON_ERROR_STOP on
+
+-- schema (DDL)
+\i supabase/schema/00_extensions.sql
+\i supabase/schema/01_auth_profiles.sql
+\i supabase/schema/02_catalog_exercises.sql
+\i supabase/schema/03_catalog_skills.sql
+\i supabase/schema/04_catalog_nutrition.sql
+\i supabase/schema/05_catalog_metrics.sql
+\i supabase/schema/06_catalog_programme.sql
+\i supabase/schema/07_training_plan.sql
+\i supabase/schema/08_sessions.sql
+\i supabase/schema/09_skills.sql
+\i supabase/schema/10_metrics.sql
+\i supabase/schema/11_nutrition.sql
+\i supabase/schema/12_cardio.sql
+\i supabase/schema/13_recovery.sql
+\i supabase/schema/14_programme.sql
+\i supabase/schema/15_roadmap.sql
+\i supabase/schema/16_academy.sql
+\i supabase/schema/17_provisioning.sql
+
+-- seeds (catalog data)
+\i supabase/seed/01_equipment_objectives.sql
+\i supabase/seed/02_skills.sql
+\i supabase/seed/03_foods.sql
+\i supabase/seed/04_metrics.sql
+\i supabase/seed/05_programme_and_milestones.sql
+\i supabase/seed/06_plan_template.sql

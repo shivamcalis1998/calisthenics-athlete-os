@@ -1,165 +1,177 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, CardHeader, Button, Badge, Input, Field, PageHeader, Segmented, EmptyState } from '@/components/ui'
-import { AreaTrend } from '@/components/charts'
+// ============================================================================
+// Progress Tracker — backend-driven. Reads metric definitions (/api/catalog)
+// and the user's logged metric entries (/api/metrics) + programme/plan
+// (/api/bootstrap). Records logged here — and PRs auto-logged by the workout
+// trainer — all show up together.
+// ============================================================================
+import { useCallback, useEffect, useState } from 'react'
+import { PageHead, LineChart, BarChart, Gauge, type LinePt } from '@/components/osui'
+import { PageSkeleton } from '@/components/ui'
+import { Ic } from '@/components/IconSprite'
 import { toast } from '@/components/Toast'
-import { METRIC_CATEGORY_LABELS } from '@/data/metrics'
-import { bestMetric, latestMetric } from '@/lib/selectors'
-import { daysAgoISO, formatDate, formatShortDate, todayISO } from '@/lib/utils'
-import type { MetricCategory } from '@/store/types'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { todayISO, formatShortDate } from '@/lib/utils'
+import { DAY_ORDER } from '@/lib/plan'
 
-const RANGES = [
-  { value: '30', label: '30d' },
-  { value: '90', label: '90d' },
-  { value: '365', label: '1y' },
-  { value: 'all', label: 'All' },
-] as const
+const STRIP = [
+  { id: 'm-weight', label: 'Weight', icon: 'scale', unit: 'kg' },
+  { id: 'm-pullups', label: 'Pull-ups', icon: 'pull', unit: '' },
+  { id: 'm-dips', label: 'Dips', icon: 'dips', unit: '' },
+  { id: 'm-pushups', label: 'Push-ups', icon: 'push', unit: '' },
+  { id: 'm-lsit', label: 'L-Sit', icon: 'lsit', unit: 'sec' },
+  { id: 'm-wallhs', label: 'Handstand', icon: 'hand', unit: 'sec' },
+  { id: 'm-run10k', label: '10K run', icon: 'run', unit: 'min' },
+]
+const RANGES = ['4W', '12W', 'ALL'] as const
+const MS: [string, string, number][] = [
+  ['10 strict pull-ups', 'm-pullups', 10], ['20 dips', 'm-dips', 20], ['60 push-ups', 'm-pushups', 60],
+  ['30 sec L-sit', 'm-lsit', 30], ['3 min handstand', 'm-wallhs', 180],
+]
+const DSHORT: Record<string, string> = { monday: 'Mon', tuesday: 'Tue', wednesday: 'Wed', thursday: 'Thu', friday: 'Fri', saturday: 'Sat', sunday: 'Sun' }
+
+interface MDef { id: string; label: string; unit: string }
+interface MEntry { id: string; metricId: string; date: string; value: number }
+interface PDay { key: string; isRest: boolean; sets: number }
 
 export default function Progress() {
-  const state = useStore()
-  const { addMetricEntry, deleteMetricEntry } = useStore()
-  const [selected, setSelected] = useState('m-pullups')
-  const [range, setRange] = useState<string>('90')
+  type PCache = { defs: MDef[]; entries: MEntry[]; days: PDay[]; week: { completedDays: Record<string, boolean> } | null }
+  const c0 = cacheGet<PCache>('progress')
+  const [defs, setDefs] = useState<MDef[]>(c0?.defs ?? [])
+  const [entries, setEntries] = useState<MEntry[]>(c0?.entries ?? [])
+  const [days, setDays] = useState<PDay[]>(c0?.days ?? [])
+  const [week, setWeek] = useState<{ completedDays: Record<string, boolean> } | null>(c0?.week ?? null)
+  const [sel, setSel] = useState('m-pullups')
+  const [range, setRange] = useState<string>('12W')
+  const [formMetric, setFormMetric] = useState('m-pullups')
   const [value, setValue] = useState('')
   const [date, setDate] = useState(todayISO())
-  const [note, setNote] = useState('')
+  const [loading, setLoading] = useState(() => !cacheHas('progress'))
 
-  const metric = state.metrics.find((m) => m.id === selected)!
-  const categories: MetricCategory[] = ['strength', 'static', 'balance', 'endurance', 'body']
+  const refreshEntries = useCallback(async () => {
+    const m = await api.getMetrics()
+    const entries = (m.entries ?? []) as MEntry[]
+    setEntries(entries)
+    const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, entries })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  const entries = useMemo(() => {
-    const cutoff = range === 'all' ? '0000-00-00' : daysAgoISO(Number(range))
-    return state.metricEntries
-      .filter((e) => e.metricId === selected && e.date >= cutoff)
-      .sort((a, b) => a.date.localeCompare(b.date))
-  }, [state.metricEntries, selected, range])
+  const load = useCallback(async () => {
+    try {
+      const [cat, boot] = await Promise.all([api.catalog(), api.bootstrap()])
+      const bundle: PCache = {
+        defs: (cat.metrics ?? []) as MDef[],
+        entries: (boot.metricEntries ?? []) as MEntry[],
+        days: ((boot.plan ?? []) as any[]).map((d) => ({ key: d.key, isRest: d.isRest, sets: (d.sections ?? []).reduce((a: number, s: any) => a + (s.exercises ?? []).reduce((x: number, e: any) => x + (e.sets || 0), 0), 0) })),
+        week: (() => { const wk = (boot.programme ?? []).find((w: any) => w.week === (boot.currentWeek ?? 1)); return wk ? { completedDays: wk.completedDays ?? {} } : { completedDays: {} } })(),
+      }
+      setDefs(bundle.defs); setEntries(bundle.entries); setDays(bundle.days); setWeek(bundle.week)
+      cacheSet('progress', bundle)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to load progress')
+    } finally { setLoading(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  const allEntries = useMemo(
-    () => state.metricEntries.filter((e) => e.metricId === selected).sort((a, b) => b.date.localeCompare(a.date)),
-    [state.metricEntries, selected],
-  )
+  useEffect(() => { void load() }, [load])
 
-  const chartData = entries.map((e) => ({ label: formatShortDate(e.date), value: e.value }))
-  const best = bestMetric(state, selected)
-  const latest = latestMetric(state, selected)
+  if (loading) return <PageSkeleton chips={7} cards={2} />
 
-  const log = () => {
-    const v = Number(value)
-    if (!value || Number.isNaN(v)) return toast.error('Enter a value')
-    addMetricEntry(selected, v, date, note.trim() || undefined)
-    setValue(''); setNote('')
-    toast.success(`${metric.label} logged`)
+  const def = (id: string) => defs.find((m) => m.id === id)
+  const recs = (id: string) => entries.filter((e) => e.metricId === id).sort((a, b) => a.date.localeCompare(b.date))
+  const latest = (id: string) => { const r = recs(id); return r.length ? r[r.length - 1].value : null }
+
+  function series(id: string, rng: string): LinePt[] {
+    const pts: LinePt[] = recs(id).map((x) => ({ l: formatShortDate(x.date), v: x.value }))
+    const n = rng === '4W' ? 4 : rng === '12W' ? 12 : 99
+    return pts.slice(-n)
   }
 
+  const sr = series(sel, range)
+  const selDef = def(sel)
+
+  const log = async () => {
+    const v = Number(value)
+    if (!value || Number.isNaN(v)) return toast.error('Enter a value')
+    try {
+      await api.addMetricEntry({ metricId: formMetric, value: v, date })
+      await refreshEntries()
+      setSel(formMetric); setValue('')
+      toast.success('Record saved')
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Save failed') }
+  }
+  const del = async (id: string) => {
+    try { await api.deleteMetricEntry(id); await refreshEntries(); toast.info('Deleted') }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Delete failed') }
+  }
+
+  const stripDisp = (x: typeof STRIP[number]) => {
+    const v = latest(x.id)
+    if (v == null) return '—'
+    if (x.id === 'm-wallhs') return v >= 60 ? `${Math.round((v / 60) * 10) / 10} min` : `${v} sec`
+    return `${v}${x.unit ? ' ' + x.unit : ''}`
+  }
+
+  const miniDefs: [string, string][] = [['m-pullups', 'Pull-up strength'], ['m-pushups', 'Push-up performance'], ['m-dips', 'Dip performance'], ['m-run10k', 'Running time']]
+  const ordered = DAY_ORDER.map((k) => days.find((d) => d.key === k)).filter(Boolean) as PDay[]
+  const vol = ordered.map((d) => (d.isRest ? 0 : d.sets))
+  const trainingDays = ordered.filter((d) => !d.isRest).length
+  const completed = DAY_ORDER.filter((k) => week?.completedDays[k]).length
+  const completion = trainingDays ? Math.round((completed / trainingDays) * 100) : 0
+
+  const prs = defs.filter((m) => m.id !== 'm-weight' && recs(m.id).length).map((m) => ({ label: m.label, best: Math.max(...recs(m.id).map((r) => r.value)), unit: m.unit }))
+  const history = [...entries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
+
   return (
-    <div className="animate-fade-in space-y-6">
-      <PageHeader title="Progress Tracker" subtitle="Record and visualise every performance metric. Nothing is fabricated — charts reflect only what you log." />
+    <div className="animate-fade-in">
+      <PageHead title="Progress Tracker" sub="Log records, watch the trend, track milestones. Workout PRs land here automatically." />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
-        {/* Metric picker */}
-        <div className="space-y-4">
-          {categories.map((cat) => {
-            const metrics = state.metrics.filter((m) => m.category === cat)
-            return (
-              <Card key={cat}>
-                <div className="label px-4 pt-4">{METRIC_CATEGORY_LABELS[cat]}</div>
-                <div className="space-y-1 p-2">
-                  {metrics.map((m) => {
-                    const l = latestMetric(state, m.id)
-                    const active = m.id === selected
-                    return (
-                      <button
-                        key={m.id}
-                        onClick={() => setSelected(m.id)}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition focus-ring ${active ? 'bg-ink-500 text-white' : 'text-muted hover:bg-ink-600'}`}
-                      >
-                        <span className="truncate">{m.label}</span>
-                        <span className="shrink-0 font-mono text-xs text-lime">{l ? `${l.value}` : '—'}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </Card>
-            )
-          })}
-        </div>
-
-        {/* Detail */}
-        <div className="space-y-6">
-          <Card>
-            <CardHeader
-              title={metric.label}
-              icon="TrendingUp"
-              subtitle={`Measured in ${metric.unit}`}
-              action={<Segmented options={RANGES as any} value={range} onChange={setRange} />}
-            />
-            <div className="grid grid-cols-3 gap-2 px-5 pt-4">
-              <Mini label="Latest" value={latest ? `${latest.value}` : '—'} unit={metric.unit} />
-              <Mini label={metric.higherIsBetter ? 'Best' : 'Best (lowest)'} value={best != null ? `${best}` : '—'} unit={metric.unit} />
-              <Mini label="Entries" value={`${allEntries.length}`} />
-            </div>
-            <div className="px-3 pb-4 pt-3">
-              <AreaTrend data={chartData} unit={metric.unit} color={metric.higherIsBetter ? '#80F02A' : '#3B8CF5'} />
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="Log a measurement" icon="PlusCircle" />
-            <div className="grid grid-cols-1 gap-3 px-5 pb-5 pt-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
-              <Field label={`Value (${metric.unit})`}>
-                <Input type="number" step="any" value={value} onChange={(e) => setValue(e.target.value)} placeholder="0" />
-              </Field>
-              <Field label="Date">
-                <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
-              </Field>
-              <Field label="Note (optional)">
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Context…" />
-              </Field>
-              <Button variant="primary" icon="Plus" onClick={log}>Log</Button>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="Entries" icon="List" />
-            <div className="px-5 pb-5 pt-4">
-              {allEntries.length === 0 ? (
-                <EmptyState icon="Inbox" title="No entries yet" description={`Log a ${metric.label.toLowerCase()} measurement to populate the chart.`} />
-              ) : (
-                <div className="scroll-area max-h-80 space-y-1.5 overflow-y-auto">
-                  {allEntries.map((e, i) => {
-                    const isPR = best != null && e.value === best
-                    return (
-                      <div key={e.id} className="flex items-center gap-3 rounded-lg border border-line bg-ink-800/40 px-3.5 py-2.5">
-                        <span className="stat-value w-16 text-sm text-white">{e.value} <span className="text-[10px] text-muted">{metric.unit}</span></span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs text-muted">{formatDate(e.date)}</div>
-                          {e.note && <div className="truncate text-[11px] text-muted-soft">{e.note}</div>}
-                        </div>
-                        {isPR && i >= 0 && <Badge tone="lime"><Icons.Medal size={10} /> Best</Badge>}
-                        <button onClick={() => { deleteMetricEntry(e.id); toast.info('Entry deleted') }} className="rounded-md p-1.5 text-muted hover:bg-red-500/15 hover:text-red-300 focus-ring">
-                          <Icons.Trash2 size={14} />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </Card>
-        </div>
+      <div className="pstrip">
+        {STRIP.map((x) => (
+          <button key={x.id} className={`pm${x.id === sel ? ' on' : ''}`} onClick={() => setSel(x.id)}>
+            <Ic name={x.icon} /><b>{stripDisp(x)}</b><span>{x.label}</span>
+          </button>
+        ))}
       </div>
-    </div>
-  )
-}
 
-function Mini({ label, value, unit }: { label: string; value: string; unit?: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-ink-800/60 py-2.5 text-center">
-      <div className="stat-value text-lg text-white">{value}{unit && value !== '—' ? <span className="ml-0.5 text-[10px] text-muted">{unit}</span> : ''}</div>
-      <div className="text-[10px] uppercase tracking-wide text-muted">{label}</div>
+      <div className="pgrid">
+        <section className="card pch">
+          <h3>{selDef?.label ?? '—'}<small>{selDef?.unit}</small><span className="rng">{RANGES.map((r) => <button key={r} className={r === range ? 'on' : ''} onClick={() => setRange(r)}>{r}</button>)}</span></h3>
+          {sr.length ? <LineChart pts={sr} unit={selDef?.unit} label={`${selDef?.label} trend`} /> : <p className="empty">No data yet. Log a record or finish a workout to see the chart.</p>}
+        </section>
+        <section className="card pfm">
+          <h3>Log a record</h3>
+          <form onSubmit={(e) => { e.preventDefault(); void log() }}>
+            <label>Metric<select className="fld" value={formMetric} onChange={(e) => setFormMetric(e.target.value)}>{defs.map((m) => <option key={m.id} value={m.id}>{m.label}{m.unit ? ` (${m.unit})` : ''}</option>)}</select></label>
+            <label>Value<input className="fld" type="number" step="any" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
+            <label>Date<input className="fld" type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} required /></label>
+            <button className="go">Save record <i /></button>
+          </form>
+        </section>
+      </div>
+
+      <h2 className="sec-h">Analytics</h2>
+      <div className="mgrid">
+        {miniDefs.map(([id, label]) => {
+          const q = series(id, 'ALL')
+          return <article key={id} className="card mi"><h4>{label}<small>{def(id)?.unit}</small></h4>{q.length ? <LineChart pts={q} h={120} w={300} unit={def(id)?.unit} label={label} /> : <p className="empty">No data yet.</p>}</article>
+        })}
+        <article className="card mi"><h4>Planned workout volume<small>sets / day</small></h4><BarChart vals={vol} labels={ordered.map((d) => DSHORT[d.key])} h={130} w={300} hi={3} label="Planned sets per day" /></article>
+        <article className="card mi"><h4>Training consistency<small>this week</small></h4>
+          <div className="cons">
+            <Gauge pct={completion} label="weekly completion" big={`${completion}%`} />
+            <div className="cdots">{ordered.map((d) => <span key={d.key} className={week?.completedDays[d.key] ? 'ok' : d.isRest ? 'rest' : ''}>{DSHORT[d.key].charAt(0)}</span>)}</div>
+          </div>
+        </article>
+      </div>
+
+      <div className="pbot">
+        <section className="card"><h3>Personal records</h3><ul className="prl">{prs.length ? prs.map((p) => <li key={p.label}><span>{p.label}</span><b>{p.best} {p.unit}</b></li>) : <li className="empty">No records yet</li>}</ul></section>
+        <section className="card"><h3>Milestones<small>suggested targets</small></h3><ul className="msl">{MS.map(([label, id, target]) => { const cur = latest(id) ?? 0; const p = Math.min(100, Math.round((cur / target) * 100)); return <li key={label}><div><span>{label}</span><b>{p}%</b></div><div className="bar"><i style={{ width: `${p}%` }} /></div></li> })}</ul></section>
+        <section className="card"><h3>Record history</h3><ul className="hl rh">{history.length ? history.map((r) => <li key={r.id}><span>{formatShortDate(r.date)}</span><b>{def(r.metricId)?.label ?? r.metricId}: {r.value} {def(r.metricId)?.unit}</b><button onClick={() => void del(r.id)} aria-label="Delete record"><Ic name="trash" /></button></li>) : <li className="empty">No records yet</li>}</ul></section>
+      </div>
     </div>
   )
 }

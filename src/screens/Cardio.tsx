@@ -1,198 +1,142 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+// ============================================================================
+// Cardio & Endurance — backend-driven (/api/cardio). Runs + skipping, stats,
+// distance/pace charts, a log form and session list. Cached + skeleton.
+// ============================================================================
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { LineChart, BarChart } from '@/components/osui'
 import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, CardHeader, Button, Badge, Input, Field, PageHeader, Segmented, EmptyState, StatCard } from '@/components/ui'
-import { AreaTrend, BarSeries } from '@/components/charts'
+import { Card, CardHeader, Button, Input, Select, Field, PageHeader, PageSkeleton, StatCard, EmptyState, ProgressBar } from '@/components/ui'
 import { toast } from '@/components/Toast'
-import { formatDate, formatShortDate, pace, todayISO } from '@/lib/utils'
+import { todayISO } from '@/lib/utils'
+
+const dayLabel = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })
+const pc = (p: number) => (p ? Math.floor(p) + ':' + ('0' + Math.round((p % 1) * 60)).slice(-2) + ' /km' : '—')
+
+interface Run { id: string; date: string; distanceKm: number; durationMin: number }
+interface Skip { id: string; date: string; skips: number; durationMin: number; rounds: number; restSeconds: number }
 
 export default function Cardio() {
-  const [tab, setTab] = useState<'running' | 'skipping'>('running')
+  type CCache = { runs: Run[]; skips: Skip[] }
+  const c0 = cacheGet<CCache>('cardio')
+  const [runs, setRuns] = useState<Run[]>(c0?.runs ?? [])
+  const [skips, setSkips] = useState<Skip[]>(c0?.skips ?? [])
+  const [loading, setLoading] = useState(() => !cacheHas('cardio'))
+  const [form, setForm] = useState({ type: 'run', date: todayISO(), km: '', min: '' })
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.getCardio()
+      const rn = (r.runs ?? []) as Run[], sk = (r.skips ?? []) as Skip[]
+      setRuns(rn); setSkips(sk); cacheSet('cardio', { runs: rn, skips: sk })
+    } finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  if (loading && !c0) return <PageSkeleton chips={5} cards={4} columns={2} />
+
+  const wk = runs.reduce((a, r) => a + r.distanceKm, 0)
+  const totalMin = runs.reduce((a, r) => a + r.durationMin, 0)
+  const pace = wk ? totalMin / wk : 0
+  const longest = runs.reduce((m, r) => Math.max(m, r.distanceKm), 0)
+  const skipMin = skips.reduce((a, s) => a + s.durationMin, 0)
+  const endPct = Math.min(100, Math.round((longest / 12) * 100))
+
+  const list = [
+    ...runs.map((r) => ({ id: r.id, kind: 'run' as const, date: r.date, km: r.distanceKm, min: r.durationMin })),
+    ...skips.map((s) => ({ id: s.id, kind: 'skip' as const, date: s.date, km: 0, min: s.durationMin })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
+
+  const addRun = async (date: string, km: number, min: number) => {
+    const opt: Run = { id: `tmp-${Date.now()}`, date, distanceKm: km, durationMin: min }
+    setRuns((r) => { const next = [opt, ...r]; cacheSet('cardio', { runs: next, skips }); return next })
+    try { const res = await api.addRun({ date, distanceKm: km, durationMin: min }); setRuns((r) => r.map((x) => (x.id === opt.id ? { ...x, id: res.id } : x))) }
+    catch { setRuns((r) => r.filter((x) => x.id !== opt.id)); toast.error('Save failed') }
+  }
+  const addSkip = async (date: string, min: number) => {
+    const opt: Skip = { id: `tmp-${Date.now()}`, date, skips: 0, durationMin: min, rounds: 1, restSeconds: 0 }
+    setSkips((s) => { const next = [opt, ...s]; cacheSet('cardio', { runs, skips: next }); return next })
+    try { const res = await api.addSkip({ date, skips: 0, durationMin: min, rounds: 1, restSeconds: 0 }); setSkips((s) => s.map((x) => (x.id === opt.id ? { ...x, id: res.id } : x))) }
+    catch { setSkips((s) => s.filter((x) => x.id !== opt.id)); toast.error('Save failed') }
+  }
+  const del = async (kind: 'run' | 'skip', id: string) => {
+    if (kind === 'run') setRuns((r) => r.filter((x) => x.id !== id)); else setSkips((s) => s.filter((x) => x.id !== id))
+    try { await api.deleteCardio(kind, id) } catch { toast.error('Delete failed'); void load() }
+  }
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    const min = Number(form.min)
+    if (!min || min <= 0) return toast.error('Enter minutes')
+    if (form.type === 'run') { const km = Number(form.km); if (!km || km <= 0) return toast.error('Enter distance'); void addRun(form.date, km, min) }
+    else void addSkip(form.date, min)
+    setForm({ ...form, km: '', min: '' })
+    toast.success('Session saved')
+  }
+
+  const stats: [string, string, keyof typeof Icons][] = [
+    ['Weekly distance', wk.toFixed(1) + ' km', 'Footprints'],
+    ['Sessions', String(runs.length + skips.length), 'ListChecks'],
+    ['Average pace', pc(pace), 'Clock'],
+    ['Longest run', longest.toFixed(1) + ' km', 'Trophy'],
+    ['Skipping', skipMin + ' min', 'Activity'],
+  ]
+
   return (
-    <div className="animate-fade-in space-y-6">
-      <PageHeader
-        title="Cardio & Endurance"
-        subtitle="Track running and skipping. Baseline: 10 km in ~50–60 min. No GPS — distance and time are entered manually."
-        action={<Segmented options={[{ value: 'running', label: 'Running' }, { value: 'skipping', label: 'Skipping' }]} value={tab} onChange={setTab} />}
-      />
-      {tab === 'running' ? <Running /> : <Skipping />}
+    <div className="animate-fade-in pb-16">
+      <PageHeader title="Cardio & Endurance" subtitle="Running, skipping and weekly endurance." />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {stats.map(([l, v, icon]) => <StatCard key={l} label={l} value={v} icon={icon} />)}
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <Card className="p-5">
+          <CardHeader title="Distance per session" subtitle="km" icon="BarChart3" className="px-0 pt-0" />
+          <div className="mt-3">{runs.length ? <BarChart vals={runs.map((r) => r.distanceKm)} labels={runs.map((r) => dayLabel(r.date))} unit="km" label="Distance per run" /> : <EmptyState icon="Footprints" title="No runs yet" />}</div>
+        </Card>
+
+        <Card className="p-5">
+          <CardHeader title="Log cardio" icon="Plus" className="px-0 pt-0" />
+          <form onSubmit={submit} className="mt-4 grid grid-cols-2 gap-3">
+            <Field label="Type"><Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}><option value="run">Running</option><option value="skip">Skipping</option></Select></Field>
+            <Field label="Date"><Input type="date" max={todayISO()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+            {form.type === 'run' && <Field label="Distance (km)"><Input type="number" step="any" min={0} value={form.km} onChange={(e) => setForm({ ...form, km: e.target.value })} placeholder="e.g. 5" /></Field>}
+            <Field label="Minutes" className={form.type === 'run' ? '' : 'col-span-2'}><Input type="number" step="any" min={1} value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} placeholder="e.g. 30" /></Field>
+            <Button type="submit" variant="primary" icon="Plus" className="col-span-2">Save session</Button>
+          </form>
+        </Card>
+
+        <Card className="p-5">
+          <CardHeader title="Pace per run" subtitle="min / km" icon="TrendingUp" className="px-0 pt-0" />
+          <div className="mt-3">{runs.filter((r) => r.distanceKm > 0).length ? <LineChart pts={runs.filter((r) => r.distanceKm > 0).map((r) => ({ l: dayLabel(r.date), v: Math.round((r.durationMin / r.distanceKm) * 100) / 100 }))} unit="min/km" label="Pace trend" /> : <EmptyState icon="LineChart" title="No runs yet" />}</div>
+        </Card>
+
+        <Card className="p-5">
+          <CardHeader title="Sessions" subtitle="Longest run vs 12 km goal" icon="History" className="px-0 pt-0" />
+          <div className="mt-3">
+            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted">Endurance progress</span><b className="text-lime">{endPct}%</b></div>
+            <ProgressBar value={endPct} />
+          </div>
+          {list.length ? (
+            <ul className="mt-4 space-y-1.5">
+              {list.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${r.kind === 'run' ? 'bg-lime/10 text-lime' : 'bg-sky-500/10 text-sky-300'}`}>{r.kind === 'run' ? <Icons.Footprints size={16} /> : <Icons.Activity size={16} />}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-white">{r.km ? `${r.km} km` : 'Skipping'} · {r.min} min</div>
+                    <div className="text-[11px] text-muted">{dayLabel(r.date)}{r.km ? ` · ${pc(r.min / r.km)}` : ''}</div>
+                  </div>
+                  <button onClick={() => del(r.kind, r.id)} aria-label="Delete session" className="rounded-lg p-1.5 text-muted hover:text-red-300"><Icons.Trash2 size={15} /></button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-4 text-xs text-muted-soft">No sessions logged yet.</p>}
+        </Card>
+      </div>
     </div>
   )
-}
-
-function Running() {
-  const runs = useStore((s) => s.runs)
-  const { addRun, deleteRun } = useStore()
-  const [distanceKm, setDistanceKm] = useState('')
-  const [durationMin, setDurationMin] = useState('')
-  const [rpe, setRpe] = useState('')
-  const [date, setDate] = useState(todayISO())
-  const [routeNotes, setRouteNotes] = useState('')
-
-  const sorted = [...runs].sort((a, b) => b.date.localeCompare(a.date))
-
-  const stats = useMemo(() => {
-    const monday = startOfWeek()
-    const weekRuns = runs.filter((r) => r.date >= monday)
-    const best5 = runs.filter((r) => r.distanceKm >= 4.8 && r.distanceKm <= 5.5)
-    const best10 = runs.filter((r) => r.distanceKm >= 9.5 && r.distanceKm <= 10.5)
-    const bestOf = (arr: typeof runs) => (arr.length ? Math.min(...arr.map((r) => r.durationMin)) : null)
-    const allPace = runs.length ? runs.reduce((a, r) => a + r.durationMin, 0) / runs.reduce((a, r) => a + r.distanceKm, 0) : 0
-    return {
-      weekKm: weekRuns.reduce((a, r) => a + r.distanceKm, 0),
-      weekMin: weekRuns.reduce((a, r) => a + r.durationMin, 0),
-      best5: bestOf(best5),
-      best10: bestOf(best10),
-      avgPace: allPace,
-    }
-  }, [runs])
-
-  const chartData = [...runs].sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({ label: formatShortDate(r.date), value: Number((r.durationMin / r.distanceKm).toFixed(2)) }))
-
-  const submit = () => {
-    const d = Number(distanceKm), t = Number(durationMin)
-    if (!d || d <= 0 || !t || t <= 0) return toast.error('Enter distance and time')
-    addRun({ date, distanceKm: d, durationMin: t, rpe: rpe ? Number(rpe) : undefined, routeNotes: routeNotes.trim() || undefined })
-    setDistanceKm(''); setDurationMin(''); setRpe(''); setRouteNotes('')
-    toast.success('Run logged')
-  }
-
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="This week" value={stats.weekKm.toFixed(1)} unit="km" icon="Footprints" />
-        <StatCard label="Weekly minutes" value={Math.round(stats.weekMin)} unit="min" icon="Clock" />
-        <StatCard label="Best 5K" value={stats.best5 != null ? stats.best5.toFixed(0) : '—'} unit="min" icon="Timer" />
-        <StatCard label="Best 10K" value={stats.best10 != null ? stats.best10.toFixed(0) : '—'} unit="min" icon="Timer" />
-        <StatCard label="Avg pace" value={stats.avgPace ? pace(1, stats.avgPace).replace(' /km', '') : '—'} unit="/km" icon="Gauge" />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.3fr]">
-        <Card>
-          <CardHeader title="Log a run" icon="PlusCircle" />
-          <div className="grid grid-cols-2 gap-3 px-5 pb-5 pt-4">
-            <Field label="Distance (km)"><Input type="number" step="0.1" value={distanceKm} onChange={(e) => setDistanceKm(e.target.value)} placeholder="10" /></Field>
-            <Field label="Time (min)"><Input type="number" step="0.1" value={durationMin} onChange={(e) => setDurationMin(e.target.value)} placeholder="55" /></Field>
-            <Field label="Date"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
-            <Field label="Effort (RPE 1-10)"><Input type="number" min={1} max={10} value={rpe} onChange={(e) => setRpe(e.target.value)} placeholder="6" /></Field>
-            <Field label="Route notes" className="col-span-2"><Input value={routeNotes} onChange={(e) => setRouteNotes(e.target.value)} placeholder="Park loop, hilly…" /></Field>
-            <Button variant="primary" icon="Plus" className="col-span-2" onClick={submit}>Log run</Button>
-          </div>
-        </Card>
-
-        <Card>
-          <CardHeader title="Pace trend" icon="TrendingDown" subtitle="min / km — lower is faster" />
-          <div className="px-3 pb-4 pt-2"><AreaTrend data={chartData} unit="min/km" color="#3B8CF5" /></div>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader title="Run log" icon="List" />
-        <div className="px-5 pb-5 pt-4">
-          {sorted.length === 0 ? (
-            <EmptyState icon="Footprints" title="No runs logged yet" description="Add your first run above. Your baseline is 10 km in 50–60 min." />
-          ) : (
-            <div className="space-y-2">
-              {sorted.map((r) => (
-                <div key={r.id} className="flex items-center gap-3 rounded-xl border border-line bg-ink-800/40 px-3.5 py-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-300"><Icons.Footprints size={17} /></span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                      {r.distanceKm} km <span className="text-muted font-normal">in {r.durationMin} min</span>
-                      <Badge tone="blue">{pace(r.distanceKm, r.durationMin)}</Badge>
-                    </div>
-                    <div className="text-[11px] text-muted">{formatDate(r.date)}{r.rpe ? ` · RPE ${r.rpe}` : ''}{r.routeNotes ? ` · ${r.routeNotes}` : ''}</div>
-                  </div>
-                  <button onClick={() => { deleteRun(r.id); toast.info('Run deleted') }} className="rounded-md p-1.5 text-muted hover:bg-red-500/15 hover:text-red-300 focus-ring"><Icons.Trash2 size={14} /></button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Card>
-    </>
-  )
-}
-
-function Skipping() {
-  const skips = useStore((s) => s.skips)
-  const { addSkip, deleteSkip } = useStore()
-  const [count, setCount] = useState('')
-  const [duration, setDuration] = useState('')
-  const [rounds, setRounds] = useState('1')
-  const [rest, setRest] = useState('30')
-  const [date, setDate] = useState(todayISO())
-
-  const sorted = [...skips].sort((a, b) => b.date.localeCompare(a.date))
-  const chartData = [...skips].sort((a, b) => a.date.localeCompare(b.date)).map((s) => ({ label: formatShortDate(s.date), value: s.skips }))
-  const best = skips.length ? Math.max(...skips.map((s) => s.skips)) : null
-  const totalWeek = skips.filter((s) => s.date >= startOfWeek()).reduce((a, s) => a + s.skips, 0)
-
-  const submit = () => {
-    const c = Number(count)
-    if (!c || c <= 0) return toast.error('Enter number of skips')
-    addSkip({ date, skips: c, durationMin: Number(duration) || 0, rounds: Number(rounds) || 1, restSeconds: Number(rest) || 0 })
-    setCount(''); setDuration('')
-    toast.success('Skipping logged')
-  }
-
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <StatCard label="Best unbroken" value={best ?? '—'} unit="skips" icon="Repeat" />
-        <StatCard label="This week" value={totalWeek} unit="skips" icon="CalendarRange" />
-        <StatCard label="Sessions" value={skips.length} icon="List" />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.3fr]">
-        <Card>
-          <CardHeader title="Log skipping" icon="PlusCircle" />
-          <div className="grid grid-cols-2 gap-3 px-5 pb-5 pt-4">
-            <Field label="Skips"><Input type="number" value={count} onChange={(e) => setCount(e.target.value)} placeholder="500" /></Field>
-            <Field label="Duration (min)"><Input type="number" step="0.5" value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="10" /></Field>
-            <Field label="Rounds"><Input type="number" value={rounds} onChange={(e) => setRounds(e.target.value)} /></Field>
-            <Field label="Rest (s)"><Input type="number" value={rest} onChange={(e) => setRest(e.target.value)} /></Field>
-            <Field label="Date" className="col-span-2"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
-            <Button variant="primary" icon="Plus" className="col-span-2" onClick={submit}>Log</Button>
-          </div>
-        </Card>
-
-        <Card>
-          <CardHeader title="Skipping volume" icon="BarChart3" />
-          <div className="px-3 pb-4 pt-2"><BarSeries data={chartData} unit="skips" color="#80F02A" /></div>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader title="Skipping log" icon="List" />
-        <div className="px-5 pb-5 pt-4">
-          {sorted.length === 0 ? (
-            <EmptyState icon="Repeat" title="No skipping logged yet" />
-          ) : (
-            <div className="space-y-2">
-              {sorted.map((s) => (
-                <div key={s.id} className="flex items-center gap-3 rounded-xl border border-line bg-ink-800/40 px-3.5 py-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-lime/12 text-lime"><Icons.Repeat size={17} /></span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-white">{s.skips} skips <span className="font-normal text-muted">· {s.rounds} round(s)</span></div>
-                    <div className="text-[11px] text-muted">{formatDate(s.date)}{s.durationMin ? ` · ${s.durationMin} min` : ''}{s.restSeconds ? ` · ${s.restSeconds}s rest` : ''}</div>
-                  </div>
-                  <button onClick={() => { deleteSkip(s.id); toast.info('Deleted') }} className="rounded-md p-1.5 text-muted hover:bg-red-500/15 hover:text-red-300 focus-ring"><Icons.Trash2 size={14} /></button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Card>
-    </>
-  )
-}
-
-function startOfWeek(): string {
-  const now = new Date()
-  const day = (now.getDay() + 6) % 7
-  now.setDate(now.getDate() - day)
-  return now.toISOString().slice(0, 10)
 }

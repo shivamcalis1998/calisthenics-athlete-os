@@ -1,19 +1,17 @@
 import type {
-  AcademyClass,
-  AcademyFinancials,
-  AcademyVision,
+  AcadObj,
   AppState,
-  EquipmentItem,
   Milestone,
   NutritionTargets,
   Profile,
+  RecObj,
 } from '@/store/types'
 import { DEFAULT_PLAN, buildProgramme } from './programme'
 import { DEFAULT_SKILLS } from './skills'
 import { DEFAULT_METRICS } from './metrics'
 import { DEFAULT_FOODS } from './foods'
 
-export const STORE_VERSION = 1
+export const STORE_VERSION = 7
 
 function today(): string {
   return new Date().toISOString().slice(0, 10)
@@ -63,10 +61,10 @@ export const DEFAULT_PROFILE: Profile = {
 }
 
 export const DEFAULT_NUTRITION_TARGETS: NutritionTargets = {
-  calories: 2600,
-  proteinG: 126, // midpoint of 112–140
-  carbsG: 280, // midpoint of 210–350
-  fatG: 60, // midpoint of 50–70
+  calories: 2800,
+  proteinG: 140,
+  carbsG: 350,
+  fatG: 70,
   waterMl: 3000,
 }
 
@@ -84,45 +82,23 @@ export const DEFAULT_MILESTONES: Milestone[] = [
   { id: 'ms-academy', title: 'Academy launch', phase: 'Years 4–6+', achieved: false },
 ]
 
-export const DEFAULT_ACADEMY_VISION: AcademyVision = {
-  name: '',
-  tagline: '',
-  mission: '',
-  audience: 'Beginners to advanced calisthenics athletes in my city',
-  location: '',
-  goals: 'Build a profitable, community-driven calisthenics academy',
+// New users start with an empty recovery log — values are entered, not seeded.
+export const DEFAULT_REC: RecObj = {
+  sleep: 0, energy: 0, fatigue: 0, soreness: 'Low', readiness: 0, mob: [],
 }
 
-export const DEFAULT_ACADEMY_CLASSES: AcademyClass[] = [
-  { id: 'cls-beg', name: 'Beginner', level: 'Foundation', priceMonthly: 2000, capacity: 15, sessionsPerWeek: 3 },
-  { id: 'cls-int', name: 'Intermediate', level: 'Strength', priceMonthly: 2500, capacity: 12, sessionsPerWeek: 3 },
-  { id: 'cls-adv', name: 'Advanced', level: 'Skill', priceMonthly: 3000, capacity: 10, sessionsPerWeek: 4 },
-  { id: 'cls-free', name: 'Freestyle', level: 'Dynamic', priceMonthly: 3000, capacity: 10, sessionsPerWeek: 2 },
-  { id: 'cls-perf', name: 'Performance', level: 'Competition / Stage', priceMonthly: 4000, capacity: 8, sessionsPerWeek: 4 },
-]
-
-export const DEFAULT_ACADEMY_EQUIPMENT: EquipmentItem[] = [
-  { id: 'eq-rig', name: 'Pull-up rig', cost: 80000, acquired: false },
-  { id: 'eq-pbars', name: 'Parallel bars', cost: 25000, acquired: false },
-  { id: 'eq-rings', name: 'Gymnastic rings (sets)', cost: 8000, acquired: false },
-  { id: 'eq-adjbars', name: 'Adjustable bars', cost: 30000, acquired: false },
-  { id: 'eq-bands', name: 'Resistance bands', cost: 6000, acquired: false },
-  { id: 'eq-crash', name: 'Crash mats', cost: 40000, acquired: false },
-  { id: 'eq-landing', name: 'Landing mats', cost: 25000, acquired: false },
-  { id: 'eq-boxes', name: 'Plyometric boxes', cost: 12000, acquired: false },
-  { id: 'eq-floor', name: 'Flooring', cost: 60000, acquired: false },
-  { id: 'eq-firstaid', name: 'First-aid kit', cost: 3000, acquired: false },
-]
-
-export const DEFAULT_ACADEMY_FINANCIALS: AcademyFinancials = {
-  initialInvestment: 500000,
-  monthlyRent: 40000,
-  equipmentExpense: 289000,
-  instructorExpense: 30000,
-  marketing: 15000,
-  otherMonthly: 10000,
-  members: 40,
-  avgMembership: 2500,
+export const DEFAULT_ACAD: AcadObj = {
+  rent: 60000, instr: 45000, util: 8000, mkt: 10000, ins: 3000, misc: 5000, setup: 150000,
+  eq: [
+    ['Pull-up rig / bars', 2, 45000, 1], ['Parallettes', 8, 4500, 1], ['Gymnastic rings', 8, 3000, 1],
+    ['Floor mats (sq ft)', 400, 90, 1], ['Resistance bands', 20, 600, 0], ['Wall bars / handstand wall', 1, 40000, 0],
+  ],
+  lv: { Beginner: [14, 3000], Intermediate: [10, 3500], Advanced: [8, 4500], Freestyle: [8, 4500] },
+  ms: [
+    ['Define curriculum & levels', 0], ['Complete coaching certification', 0], ['Pick a location & budget', 0],
+    ['Secure equipment quotes', 0], ['Pilot classes with a small group', 0], ['Legal, licence & insurance', 0],
+    ['Launch plan & brand', 0], ['Open the academy', 0],
+  ],
 }
 
 export function createInitialState(): AppState {
@@ -132,10 +108,12 @@ export function createInitialState(): AppState {
     onboarded: false,
     profile: DEFAULT_PROFILE,
     plan: DEFAULT_PLAN,
+    dayDone: {},
     workoutLogs: [],
     activeSession: null,
     skills: DEFAULT_SKILLS,
     metrics: DEFAULT_METRICS,
+    // No seeded progress — the user logs their own baselines in onboarding / Progress.
     metricEntries: [],
     nutritionTargets: DEFAULT_NUTRITION_TARGETS,
     foods: DEFAULT_FOODS,
@@ -143,13 +121,11 @@ export function createInitialState(): AppState {
     water: [],
     runs: [],
     skips: [],
-    recovery: [],
+    rec: DEFAULT_REC,
     programme: buildProgramme(),
     currentWeek: 1,
+    roadmapSel: 0,
     milestones: DEFAULT_MILESTONES,
-    academyVision: DEFAULT_ACADEMY_VISION,
-    academyClasses: DEFAULT_ACADEMY_CLASSES,
-    academyEquipment: DEFAULT_ACADEMY_EQUIPMENT,
-    academyFinancials: DEFAULT_ACADEMY_FINANCIALS,
+    acad: DEFAULT_ACAD,
   }
 }

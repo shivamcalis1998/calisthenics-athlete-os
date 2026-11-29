@@ -1,12 +1,12 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from '@/components/router'
 import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
 import { useAuth } from '@/store/useAuth'
-import { Card, EmptyState } from '@/components/ui'
-import { MultiLine } from '@/components/charts'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { Card, EmptyState, PageSkeleton } from '@/components/ui'
 import {
   computeStreak,
   getDayPlan,
@@ -15,6 +15,68 @@ import {
   weeklyCompletion,
 } from '@/lib/selectors'
 import { formatShortDate } from '@/lib/utils'
+import { DEFAULT_PROFILE, DEFAULT_NUTRITION_TARGETS, DEFAULT_REC } from '@/data/seed'
+import type {
+  DayPlan, MealEntry, MetricEntry, Milestone, NutritionTargets, Profile, ProgrammeWeek, RecObj, Skill, WeekdayKey,
+} from '@/store/types'
+
+// The subset of state the Dashboard renders, assembled from /api/bootstrap.
+interface DashState {
+  profile: Profile
+  workoutLogs: { date: string }[]
+  currentWeek: number
+  programme: ProgrammeWeek[]
+  dayDone: Record<string, string[]>
+  plan: DayPlan[]
+  metricEntries: MetricEntry[]
+  skills: Skill[]
+  meals: MealEntry[]
+  nutritionTargets: NutritionTargets
+  rec: RecObj
+  milestones: Milestone[]
+}
+
+const EMPTY_DASH: DashState = {
+  profile: DEFAULT_PROFILE,
+  workoutLogs: [],
+  currentWeek: 1,
+  programme: [],
+  dayDone: {},
+  plan: [],
+  metricEntries: [],
+  skills: [],
+  meals: [],
+  nutritionTargets: DEFAULT_NUTRITION_TARGETS,
+  rec: DEFAULT_REC,
+  milestones: [],
+}
+
+const phaseFor = (week: number) => (week <= 4 ? 1 : week <= 8 ? 2 : 3) as 1 | 2 | 3
+const phaseNameFor = (p: number) => (p === 1 ? 'Foundation' : p === 2 ? 'Strength & Skill Development' : 'Consolidation & Testing')
+
+/** Shape the bootstrap payload into the Dashboard's state (flatten plan sections, enrich programme). */
+function adaptBootstrap(b: Record<string, any>): DashState {
+  return {
+    profile: (b.profile as Profile) ?? DEFAULT_PROFILE,
+    workoutLogs: (b.workoutLogs ?? []) as { date: string }[],
+    currentWeek: b.currentWeek ?? 1,
+    programme: ((b.programme ?? []) as any[]).map((w) => {
+      const phase = phaseFor(w.week)
+      return { week: w.week, phase, phaseName: phaseNameFor(phase), isDeload: w.week === 4 || w.week === 8, isEvaluation: w.week === 12, completedDays: w.completedDays ?? {}, missedDays: w.missedDays ?? {}, notes: w.notes ?? '' } as ProgrammeWeek
+    }),
+    dayDone: (b.dayDone ?? {}) as Record<string, string[]>,
+    plan: ((b.plan ?? []) as any[]).map((d) => ({
+      key: d.key as WeekdayKey, label: d.label, title: d.title, focus: d.focus, isRest: d.isRest,
+      exercises: (d.sections ?? []).flatMap((s: any) => s.exercises ?? []),
+    })) as DayPlan[],
+    metricEntries: (b.metricEntries ?? []) as MetricEntry[],
+    skills: (b.skills ?? []) as Skill[],
+    meals: (b.meals ?? []) as MealEntry[],
+    nutritionTargets: (b.nutritionTargets as NutritionTargets) ?? DEFAULT_NUTRITION_TARGETS,
+    rec: (b.rec as RecObj) ?? DEFAULT_REC,
+    milestones: (b.milestones ?? []) as Milestone[],
+  }
+}
 
 const maskFade: React.CSSProperties = {
   WebkitMaskImage:
@@ -26,9 +88,23 @@ const maskFade: React.CSSProperties = {
 }
 
 export default function Dashboard() {
-  const state = useStore()
+  const [state, setState] = useState<DashState>(() => cacheGet<DashState>('dashboard') ?? EMPTY_DASH)
+  const [loading, setLoading] = useState(!cacheHas('dashboard'))
   const authUser = useAuth((s) => s.user)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+        let b = await api.bootstrap()
+        if (!b?.profile && !(b?.plan?.length)) { await api.provision(); b = await api.bootstrap() }
+        const adapted = adaptBootstrap(b)
+        if (alive) { setState(adapted); cacheSet('dashboard', adapted) }
+      } catch { /* keep cached/empty state */ } finally { if (alive) setLoading(false) }
+    })()
+    return () => { alive = false }
+  }, [])
   const tKey = todayKey()
   const today = getDayPlan(state, tKey)
   const streak = computeStreak(state.workoutLogs)
@@ -76,11 +152,7 @@ export default function Dashboard() {
   }, [state.metricEntries])
 
   // Skill rings
-  const skillRings = state.skills.slice(0, 5).map((sk) => {
-    const idx = sk.progressions.findIndex((p) => p.id === sk.currentProgressionId)
-    const pct = Math.round(((idx + 1) / sk.progressions.length) * 100)
-    return { name: sk.name, pct, id: sk.id }
-  })
+  const skillRings = state.skills.slice(0, 5).map((sk) => ({ name: sk.name, pct: sk.pct, id: sk.id }))
 
   // Nutrition today
   const nut = useMemo(() => {
@@ -98,14 +170,20 @@ export default function Dashboard() {
   }, [state.meals, state.nutritionTargets])
 
   // Recovery
-  const recent = [...state.recovery].sort((a, b) => a.date.localeCompare(b.date)).slice(-16)
-  const lastRec = state.recovery.length ? [...state.recovery].sort((a, b) => b.date.localeCompare(a.date))[0] : null
+  const rec = state.rec
+  // Readiness trend from the user's recent sessions (empty until they train/log).
+  const hasRecovery = rec.readiness > 0 || rec.sleep > 0 || state.workoutLogs.length > 0
+  const recBars = hasRecovery
+    ? state.workoutLogs.slice(0, 16).reverse().map((_, i, a) => 20 + Math.round((i / Math.max(1, a.length - 1)) * 50))
+    : []
 
   // Milestones
   const nextMilestone = state.milestones.find((m) => !m.achieved)
-  const achievedPct = Math.round((state.milestones.filter((m) => m.achieved).length / state.milestones.length) * 100)
+  const achievedPct = state.milestones.length ? Math.round((state.milestones.filter((m) => m.achieved).length / state.milestones.length) * 100) : 0
 
   const hour = new Date().getHours()
+
+  if (loading) return <PageSkeleton chips={8} cards={6} columns={3} />
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -261,7 +339,7 @@ export default function Dashboard() {
           </h3>
           <div className="mt-2">
             {perfData.length ? (
-              <MultiLine
+              <MiniMultiLine
                 data={perfData}
                 height={180}
                 series={[
@@ -323,28 +401,26 @@ export default function Dashboard() {
         <Card className="p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.HeartPulse size={20} className="text-lime" /> Recovery
-            {lastRec && (
-              <span className="ml-auto flex items-center gap-1.5 rounded-lg border border-lime/25 bg-lime/[0.12] px-2.5 py-1 text-xs font-semibold text-lime">
-                <Icons.Trophy size={13} /> {lastRec.readiness >= 4 ? 'Good' : lastRec.readiness >= 3 ? 'Okay' : 'Low'}
-              </span>
-            )}
+            <span className="ml-auto flex items-center gap-1.5 rounded-lg border border-lime/25 bg-lime/[0.12] px-2.5 py-1 text-xs font-semibold text-lime">
+              <Icons.Trophy size={13} /> {rec.readiness >= 8 ? 'Good' : rec.readiness >= 6 ? 'Okay' : 'Low'}
+            </span>
           </h3>
-          {lastRec ? (
-            <div className="mt-3.5 flex gap-4">
-              <dl className="shrink-0 space-y-0 text-xs">
-                <KV k="Sleep" v={`${lastRec.sleepHours}h`} />
-                <KV k="Readiness" v={`${lastRec.readiness}/5`} />
-                <KV k="Soreness" v={lastRec.soreness <= 2 ? 'Low' : lastRec.soreness <= 3 ? 'Mod' : 'High'} />
-              </dl>
-              <div className="flex flex-1 items-end gap-1" style={{ height: 72 }}>
-                {recent.map((r, i) => (
-                  <div key={i} className="flex-1 rounded-sm bg-gradient-to-t from-lime-500 to-lime-300" style={{ height: `${(r.readiness / 5) * 100}%` }} title={`${r.readiness}/5`} />
-                ))}
-              </div>
+          <div className="mt-3.5 flex gap-4">
+            <dl className="shrink-0 space-y-0 text-xs">
+              <KV k="Sleep" v={`${Math.floor(rec.sleep / 60)}h ${('0' + (rec.sleep % 60)).slice(-2)}m`} />
+              <KV k="Readiness" v={`${rec.readiness}/10`} />
+              <KV k="Soreness" v={rec.soreness} />
+            </dl>
+            <div className="flex flex-1 items-end gap-1" style={{ height: 72 }}>
+              {recBars.length ? (
+                recBars.map((v, i) => (
+                  <div key={i} className="flex-1 rounded-sm bg-gradient-to-t from-lime-500 to-lime-300" style={{ height: `${Math.round((v / 70) * 100)}%` }} />
+                ))
+              ) : (
+                <span className="m-auto text-[11px] text-[#9a9fa2]">No recovery trend yet</span>
+              )}
             </div>
-          ) : (
-            <EmptyState icon="HeartPulse" title="No recovery logged" description="Log today's readiness." />
-          )}
+          </div>
         </Card>
       </section>
 
@@ -415,6 +491,32 @@ export default function Dashboard() {
           </div>
         </Card>
       </section>
+    </div>
+  )
+}
+
+function MiniMultiLine({ data, series, height = 180 }: { data: Record<string, unknown>[]; series: { key: string; name: string; color: string }[]; height?: number }) {
+  const W = 480, H = height, pad = { l: 30, r: 12, t: 12, b: 24 }
+  const nums = data.flatMap((d) => series.map((s) => Number(d[s.key])).filter((v) => !Number.isNaN(v)))
+  const min = nums.length ? Math.min(...nums) : 0
+  const max = nums.length ? Math.max(...nums) : 1
+  const span = max - min || 1
+  const n = data.length
+  const x = (i: number) => pad.l + (n <= 1 ? 0 : (i / (n - 1)) * (W - pad.l - pad.r))
+  const y = (v: number) => pad.t + (1 - (v - min) / span) * (H - pad.t - pad.b)
+  return (
+    <div className="w-full">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
+        {[0, 0.5, 1].map((t) => { const yy = pad.t + t * (H - pad.t - pad.b); return <line key={t} x1={pad.l} x2={W - pad.r} y1={yy} y2={yy} stroke="rgba(255,255,255,0.06)" strokeWidth={1} /> })}
+        {series.map((s) => {
+          const pts = data.map((d, i) => { const v = Number(d[s.key]); return Number.isNaN(v) ? null : `${x(i)},${y(v)}` }).filter(Boolean).join(' ')
+          return <polyline key={s.key} points={pts} fill="none" stroke={s.color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        })}
+        {series.map((s) => data.map((d, i) => { const v = Number(d[s.key]); return Number.isNaN(v) ? null : <circle key={`${s.key}-${i}`} cx={x(i)} cy={y(v)} r={2.5} fill={s.color} /> }))}
+      </svg>
+      <div className="mt-1 flex flex-wrap gap-3">
+        {series.map((s) => <span key={s.key} className="inline-flex items-center gap-1.5 text-[11px] text-muted"><span className="h-2 w-2 rounded-full" style={{ background: s.color }} />{s.name}</span>)}
+      </div>
     </div>
   )
 }

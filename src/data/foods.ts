@@ -54,3 +54,11 @@ export const DEFAULT_FOODS: Food[] = [
   f('Mixed vegetables (cooked)', 'veg', '1 bowl (150 g)', 80, 3, 12, 2),
   f('Green salad', 'veg', '1 bowl', 35, 2, 6, 0.3),
 ]
+
+// Quick-add foods (approximate per-serving) ported from the reference.
+// [name, kcal, protein, carbs, fat]
+export const QUICK_FOODS: [string, number, number, number, number][] = [
+  ['Poha with peanuts', 330, 8, 52, 10], ['Idli × 3 with sambar', 300, 10, 58, 3], ['Egg bhurji × 3 eggs', 280, 20, 3, 21],
+  ['Chicken curry + 2 roti', 620, 42, 55, 22], ['Dal + rice bowl', 480, 18, 82, 8], ['Paneer tikka (150 g)', 360, 24, 8, 26],
+  ['Whey shake', 130, 25, 3, 2], ['Curd bowl (200 g)', 130, 8, 10, 6], ['Banana', 105, 1, 27, 0],
+]

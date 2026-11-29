@@ -1,67 +1,52 @@
 'use client'
 
+// ============================================================================
+// Skills Lab — backend-driven (/api/skills), cached + skeleton. Grid of skill
+// cards with progression + progress ring. Opens the detail page per skill.
+// ============================================================================
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@/components/router'
-import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, Badge, PageHeader, LevelPill, ProgressBar } from '@/components/ui'
-import { formatShortDate } from '@/lib/utils'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { Visual } from '@/components/Pose'
+import { Card, RingProgress, ProgressBar, PageHeader, PageSkeleton } from '@/components/ui'
+
+interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; hist: { d: string; t: string }[] }
 
 export default function SkillsLab() {
-  const skills = useStore((s) => s.skills)
+  const [skills, setSkills] = useState<Skill[]>(() => cacheGet<Skill[]>('skills') ?? [])
+  const [loading, setLoading] = useState(() => !cacheHas('skills'))
+
+  const load = useCallback(async () => {
+    try { const r = await api.getSkills(); const s = (r.skills ?? []) as Skill[]; setSkills(s); cacheSet('skills', s) }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  if (loading && skills.length === 0) return <PageSkeleton chips={0} cards={6} columns={3} />
 
   return (
     <div className="animate-fade-in">
-      <PageHeader
-        title="Skills Lab"
-        subtitle="Develop advanced calisthenics skills through structured progressions"
-      />
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {skills.map((sk) => {
-          const Icon = (Icons[sk.icon as keyof typeof Icons] as React.ElementType) ?? Icons.Sparkles
-          const progIndex = sk.progressions.findIndex((p) => p.id === sk.currentProgressionId)
-          const current = sk.progressions[progIndex]
-          const next = sk.progressions[progIndex + 1]
+      <PageHeader title="Skills Lab" subtitle="Eight skills, one progression ladder each — open a skill for its full page." />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {skills.map((s) => {
+          const next = s.steps[s.cur + 1]
           return (
-            <Link key={sk.id} to={`/skills/${sk.id}`}>
-              <Card hover className="flex h-full flex-col p-5">
-                <div className="flex items-start justify-between">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-lime/12 text-lime">
-                    <Icon size={20} />
-                  </span>
-                  <LevelPill level={sk.level} />
+            <Link key={s.id} to={`/skills/${s.id}`}>
+              <Card hover className="overflow-hidden">
+                <div className="relative h-40 overflow-hidden bg-gradient-to-b from-ink-600 to-ink-800 [&>div]:h-full [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_svg]:h-full [&_svg]:w-full">
+                  <Visual vis={s.vis ?? ''} alt={s.name} />
+                  <div className="absolute right-3 top-3"><RingProgress value={s.pct} size={54} stroke={5} label={`${s.pct}%`} /></div>
                 </div>
-                <h3 className="mt-3 text-base font-semibold text-white">{sk.name}</h3>
-                <p className="mt-1 line-clamp-2 text-xs text-muted">{sk.description}</p>
-
-                <div className="mt-4 space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted">Progression</span>
-                    <span className="font-medium text-white">{progIndex + 1}/{sk.progressions.length}</span>
-                  </div>
-                  <ProgressBar value={progIndex + 1} max={sk.progressions.length} />
-                  <div className="flex items-center gap-1.5 text-[11px] text-lime">
-                    <Icons.Crosshair size={12} /> {current?.name ?? '—'}
-                  </div>
+                <div className="p-4">
+                  <h3 className="text-sm font-semibold text-white">{s.name}</h3>
+                  <dl className="mt-2 space-y-1 text-[12px]">
+                    <Row k="Current" v={s.steps[s.cur] ?? '—'} />
+                    <Row k="Next" v={next || 'Mastered'} />
+                    <Row k="Record" v={s.pr || '—'} />
+                  </dl>
+                  <ProgressBar value={s.pct} className="mt-3" />
                 </div>
-
-                <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-[11px]">
-                  <div className="text-muted">
-                    {sk.bestHoldSeconds ? <span>Best {sk.bestHoldSeconds}s</span> : sk.bestReps ? <span>Best {sk.bestReps} reps</span> : <span>No PR yet</span>}
-                  </div>
-                  <div className="text-muted-soft">
-                    {sk.history[0] ? `Updated ${formatShortDate(sk.history[0].date)}` : 'Not started'}
-                  </div>
-                </div>
-
-                {next && (
-                  <div className="mt-2 flex items-center gap-1 text-[11px] text-muted-soft">
-                    <Icons.ArrowRight size={11} /> Next: {next.name}
-                  </div>
-                )}
-                {sk.level === 'Foundation' && progIndex === 0 && (
-                  <Badge tone="muted" className="mt-3 self-start">Level editable — set to your real level</Badge>
-                )}
               </Card>
             </Link>
           )
@@ -69,4 +54,8 @@ export default function SkillsLab() {
       </div>
     </div>
   )
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return <div className="flex items-center justify-between gap-2"><dt className="text-muted">{k}</dt><dd className="min-w-0 truncate font-medium text-white">{v}</dd></div>
 }

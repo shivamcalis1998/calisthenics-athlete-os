@@ -1,0 +1,101 @@
+# Supabase backend — Calisthenics Athlete OS
+
+A **normalized** database (one table per thing) + a **backend API layer**
+(Next.js Route Handlers). The old single-JSONB-blob model (`athlete_state`) is
+replaced: catalog/reference data lives in DB tables (nothing static in the app
+bundle), and every per-user slice is its own table, RLS-scoped to the owner.
+
+## Folder layout
+
+```
+supabase/
+  schema/      DDL — one file per domain (run in numeric order)
+  seed/        catalog data (the old src/data/*.ts, as rows)
+  run_all.sql  applies schema/* then seed/* in order (psql only)
+  README.md    this file
+  schema.sql   DEPRECATED legacy single-blob schema (kept for reference)
+```
+
+## How to apply
+
+**Option A — psql (local or Supabase connection string):**
+```bash
+psql "$SUPABASE_DB_URL" -f supabase/run_all.sql
+```
+
+**Option B — Supabase dashboard SQL editor** (no `\i` support): open each file
+and run it, in this order — all of `schema/00 … 17`, then all of `seed/01 … 06`.
+
+Everything is idempotent (`create … if not exists`, `drop policy if exists`,
+seed `on conflict do update`), so re-running is safe.
+
+## Schema files (`schema/`)
+
+| File | Domain |
+|------|--------|
+| `00_extensions.sql` | pgcrypto + shared helpers (`touch_updated_at`, `new_id`) |
+| `01_auth_profiles.sql` | login/identity: `profiles`, `user_settings`, `athlete_profile`, signup trigger |
+| `02_catalog_exercises.sql` | **catalog**: `exercise_catalog`, `equipment_catalog`, `objective_catalog` |
+| `03_catalog_skills.sql` | **catalog**: `skill_catalog` + `skill_catalog_steps` (progressions) |
+| `04_catalog_nutrition.sql` | **catalog**: `food_catalog` |
+| `05_catalog_metrics.sql` | **catalog**: `metric_category`, `metric_catalog` |
+| `06_catalog_programme.sql` | **catalog**: `programme_template`, `plan_template_days/_exercises`, `milestone_catalog` |
+| `07_training_plan.sql` | per-user editable split: `user_plan_days`, `user_plan_exercises` |
+| `08_sessions.sql` | sessions: `workout_logs`, `logged_exercises`, `logged_sets` (reps/weight/hold/RPE), `active_sessions` (+children), `day_completions` |
+| `09_skills.sql` | per-user `user_skills`, `user_skill_steps`, `skill_history` |
+| `10_metrics.sql` | `user_metric_defs`, `metric_entries` |
+| `11_nutrition.sql` | `nutrition_targets`, `user_foods`, `meals`, `water_entries` |
+| `12_cardio.sql` | `runs`, `skips` |
+| `13_recovery.sql` | `recovery_entries` (per day), `recovery_mobility` |
+| `14_programme.sql` | `user_programme_progress`, `user_programme_days` |
+| `15_roadmap.sql` | `user_milestones` |
+| `16_academy.sql` | `academy_plan`, `academy_equipment`, `academy_levels`, `academy_milestones` |
+| `17_provisioning.sql` | `seed_user_defaults(uid)` — clones catalogs → a new user's rows at onboarding |
+
+**Catalog vs per-user:** catalog tables are global and read-only to users
+(`select … to authenticated using (true)`; writes via SQL editor / service
+role). Per-user tables carry `user_id` and a single `for all … auth.uid() =
+user_id` policy. Child tables denormalize `user_id` so RLS stays a simple
+equality (no subqueries).
+
+## Backend API (`app/api/**`)
+
+All endpoints resolve the signed-in user via the cookie-bound server client and
+enforce RLS. Shared helpers: `src/lib/api/http.ts`. Browser client:
+`src/lib/api/client.ts` (`import { api } from '@/lib/api/client'`).
+
+| Endpoint | Methods |
+|----------|---------|
+| `/api/catalog` | GET — all reference data |
+| `/api/bootstrap` | GET — assemble full user state · POST — provision new user |
+| `/api/profile` | GET · PUT (profile + settings) |
+| `/api/plan` | GET · PUT (replace weekly split) |
+| `/api/sessions` | GET · POST (save finished log) · DELETE |
+| `/api/sessions/active` | GET · PUT · DELETE |
+| `/api/day-completions` | GET · POST (toggle) · PUT (set a day) |
+| `/api/skills` | GET · PUT |
+| `/api/metrics` | GET · POST (entry) · DELETE |
+| `/api/nutrition` | GET · PUT (targets/water) · POST (food/meal) · DELETE |
+| `/api/cardio` | GET · POST (run/skip) · DELETE |
+| `/api/recovery` | GET · PUT |
+| `/api/programme` | GET · PUT |
+| `/api/roadmap` | GET · PUT |
+| `/api/academy` | GET · PUT |
+
+## New-user flow
+
+1. Google login (Supabase Auth). The `on_auth_user_created` trigger creates a
+   `profiles` + `user_settings` row.
+2. On onboarding complete, the app calls `POST /api/bootstrap`, which runs
+   `seed_user_defaults(uid)` — cloning the catalogs into the user's own plan,
+   skills, programme, milestones, nutrition targets and academy defaults.
+3. Thereafter the app reads `GET /api/bootstrap` on load and writes slices
+   through the per-domain endpoints.
+
+## Not yet done (next phase)
+
+The **frontend rewire** — pointing `src/store/useStore.ts` + screens at these
+endpoints (via `src/lib/api/client.ts`) instead of `src/data/*.ts` and the old
+`loadCloudState`/`saveCloudState` JSONB path — is intentionally a separate step.
+The backend contract above is stable and typed to the existing
+`src/store/types.ts` shapes to make that swap mechanical.

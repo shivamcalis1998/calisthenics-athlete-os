@@ -4,6 +4,138 @@
 
 :root {
   color-scheme: dark;
+  --lime: #80f02a;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* ===== Reference chart / UI helper styles (used by src/components/osui.tsx) ===== */
+.ph-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 2px 0 20px;
+  flex-wrap: wrap;
+}
+.ph-head h1 {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  line-height: 1.1;
+}
+.ph-head p {
+  color: #a6a8aa;
+  font-size: 14px;
+  margin-top: 6px;
+}
+.ph-r {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.sec-h {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 26px 0 12px;
+  letter-spacing: -0.2px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  font-size: 12px;
+  font-weight: 500;
+  color: #d6d9db;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.03);
+}
+.chip.lime {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: #0b1604;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.chip.ok {
+  background: rgba(128, 240, 42, 0.12);
+  border-color: rgba(128, 240, 42, 0.28);
+  color: var(--lime);
+}
+.chip.warn {
+  background: rgba(255, 138, 29, 0.14);
+  border-color: rgba(255, 138, 29, 0.4);
+  color: #ffb066;
+}
+.empty {
+  color: #777b7e;
+  font-size: 13px;
+  padding: 16px 4px;
+}
+.chart-host {
+  width: 100%;
+}
+svg.lc {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+svg.lc text {
+  fill: #b7bbbd;
+  font-size: 11px;
+  font-family: inherit;
+}
+svg.lc .bv {
+  fill: #e6e8e9;
+  font-weight: 600;
+}
+svg.lc .pt circle {
+  transition: r 0.15s;
+}
+svg.lc .pt:hover circle {
+  r: 6;
+}
+.bar-r {
+  transition: opacity 0.2s;
+}
+.rgx .trk {
+  fill: none;
+  stroke: #2a2f2c;
+}
+.rgx .val {
+  fill: none;
+  stroke: var(--lime);
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(128, 240, 42, 0.3));
+  transition: stroke-dashoffset 1.1s var(--ease);
+}
+.gauge {
+  width: 100%;
+  max-width: 230px;
+  display: block;
+  margin: 0 auto;
+}
+.gauge .g1 {
+  fill: #fff;
+  font-size: 24px;
+  font-weight: 700;
+}
+.gauge .g2 {
+  fill: #a6a8aa;
+  font-size: 9.5px;
+}
+.demo-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: rgba(255, 138, 29, 0.1);
+  border: 1px dashed rgba(255, 138, 29, 0.45);
+  color: #ffb066;
+  font-size: 12px;
 }
 
 * {
@@ -59,8 +191,8 @@ body {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime/60 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-900;
   }
   .input-base {
-    @apply w-full rounded-xl border border-line bg-ink-800 px-3.5 py-2.5 text-sm text-white
-      placeholder:text-muted-soft transition focus-ring focus-visible:border-lime/40;
+    @apply w-full rounded-xl border border-line-strong bg-ink-800 px-3.5 py-2.5 text-sm text-white
+      placeholder:text-muted-soft transition hover:border-white/20 focus:border-lime/50 focus-ring;
   }
   .scroll-area {
     scrollbar-width: thin;

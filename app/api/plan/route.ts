@@ -1,0 +1,101 @@
+// ============================================================================
+// GET /api/plan           — weekly split as day → sections[] → exercises[]
+// PUT /api/plan { plan }  — replace the whole plan (sections + exercises + images)
+//
+// Day      = { key, label, title, focus, isRest, sections: Section[] }
+// Section  = { id?, name, exercises: Exercise[] }
+// Exercise = { id?, name, metric, sets, reps?, holdSeconds?, restSeconds,
+//              weightKg?, notes?, skillTag?, imageUrl? }
+// ============================================================================
+import { randomUUID } from 'crypto'
+import { withUser, json, readJson, must } from '@/lib/api/http'
+
+export const dynamic = 'force-dynamic'
+
+function mapExercise(e: any) {
+  return {
+    id: e.id, name: e.name, metric: e.metric, sets: e.sets, reps: e.reps ?? undefined,
+    holdSeconds: e.hold_seconds ?? undefined, restSeconds: e.rest_seconds,
+    weightKg: e.weight_kg ?? undefined, notes: e.notes ?? undefined,
+    skillTag: e.skill_tag ?? undefined, imageUrl: e.image_url ?? undefined,
+  }
+}
+
+export async function GET() {
+  return withUser(async ({ supabase, userId }) => {
+    const [days, sections, exs] = await Promise.all([
+      supabase.from('user_plan_days').select('*').eq('user_id', userId).order('sort'),
+      supabase.from('user_plan_sections').select('*').eq('user_id', userId).order('sort'),
+      supabase.from('user_plan_exercises').select('*').eq('user_id', userId).order('sort'),
+    ])
+    const secRows = must(sections) as any[]
+    const exRows = must(exs) as any[]
+
+    const plan = (must(days) as any[]).map((d) => {
+      const daySecs = secRows.filter((s) => s.day_key === d.key)
+      const builtSections = daySecs.map((s) => ({
+        id: s.id, name: s.name,
+        exercises: exRows.filter((e) => e.day_key === d.key && e.section_id === s.id).map(mapExercise),
+      }))
+      // Any exercises not attached to a known section → a trailing "Exercises" group.
+      const orphan = exRows.filter(
+        (e) => e.day_key === d.key && !daySecs.some((s) => s.id === e.section_id),
+      )
+      if (orphan.length) {
+        builtSections.push({ id: `${d.key}-unsectioned`, name: 'Exercises', exercises: orphan.map(mapExercise) })
+      }
+      return { key: d.key, label: d.label, title: d.title, focus: d.focus, isRest: d.is_rest, sections: builtSections }
+    })
+
+    return json({ plan })
+  })
+}
+
+export async function PUT(req: Request) {
+  return withUser(async ({ supabase, userId }) => {
+    const { plan } = await readJson<{ plan: any[] }>(req)
+    if (!Array.isArray(plan)) throw new Error('`plan` array is required.')
+
+    // Replace wholesale — sections & exercises cascade from the days delete.
+    const del = await supabase.from('user_plan_days').delete().eq('user_id', userId)
+    if (del.error) throw new Error(del.error.message)
+
+    const dayRows = plan.map((d, i) => ({
+      user_id: userId, key: d.key, label: d.label, title: d.title ?? '',
+      focus: d.focus ?? '', is_rest: !!d.isRest, sort: i + 1,
+    }))
+    if (dayRows.length) {
+      const r = await supabase.from('user_plan_days').insert(dayRows)
+      if (r.error) throw new Error(r.error.message)
+    }
+
+    const sectionRows: any[] = []
+    const exRows: any[] = []
+    for (const d of plan) {
+      ;(d.sections ?? []).forEach((s: any, si: number) => {
+        const sectionId = s.id || randomUUID()
+        sectionRows.push({ user_id: userId, id: sectionId, day_key: d.key, name: s.name ?? 'Section', sort: si + 1 })
+        ;(s.exercises ?? []).forEach((e: any, ei: number) => {
+          const row: Record<string, any> = {
+            user_id: userId, day_key: d.key, section_id: sectionId, sort: ei + 1,
+            name: e.name, metric: e.metric, sets: e.sets ?? 3, reps: e.reps ?? null,
+            hold_seconds: e.holdSeconds ?? null, rest_seconds: e.restSeconds ?? 90,
+            weight_kg: e.weightKg ?? null, notes: e.notes ?? null,
+            skill_tag: e.skillTag ?? null, image_url: e.imageUrl ?? null,
+          }
+          if (e.id) row.id = e.id
+          exRows.push(row)
+        })
+      })
+    }
+    if (sectionRows.length) {
+      const r = await supabase.from('user_plan_sections').insert(sectionRows)
+      if (r.error) throw new Error(r.error.message)
+    }
+    if (exRows.length) {
+      const r = await supabase.from('user_plan_exercises').insert(exRows)
+      if (r.error) throw new Error(r.error.message)
+    }
+    return json({ ok: true })
+  })
+}

@@ -1,10 +1,8 @@
 'use client'
 
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
 import { uid, todayISO } from '@/lib/utils'
-import { userNamespacedStorage } from '@/lib/userStorage'
-import { createInitialState, STORE_VERSION } from '@/data/seed'
+import { createInitialState } from '@/data/seed'
 import type {
   AppState,
   DayPlan,
@@ -17,18 +15,14 @@ import type {
   MetricDef,
   Milestone,
   Profile,
-  RecoveryEntry,
+  RecObj,
   RunEntry,
   Skill,
-  SkillEntry,
   SkipEntry,
   WeekdayKey,
   WorkoutLog,
   NutritionTargets,
-  AcademyVision,
-  AcademyClass,
-  EquipmentItem,
-  AcademyFinancials,
+  AcadObj,
   Units,
 } from './types'
 
@@ -72,6 +66,10 @@ interface Actions {
   moveExercise: (dayKey: WeekdayKey, exId: string, dir: -1 | 1) => void
   updateDay: (dayKey: WeekdayKey, patch: Partial<Pick<DayPlan, 'title' | 'focus'>>) => void
 
+  // daily exercise completion (checklist on Today's Workout)
+  toggleDayExercise: (date: string, exId: string) => void
+  markDayDone: (date: string, exIds: string[]) => void
+
   // workout session
   startSession: (dayKey: WeekdayKey) => void
   setSessionIndex: (i: number) => void
@@ -85,9 +83,8 @@ interface Actions {
   deleteWorkoutLog: (id: string) => void
 
   // skills
-  updateSkill: (id: string, patch: Partial<Pick<Skill, 'level' | 'currentProgressionId' | 'notes' | 'bestHoldSeconds' | 'bestReps'>>) => void
-  addSkillEntry: (skillId: string, entry: Omit<SkillEntry, 'id'>) => void
-  deleteSkillEntry: (skillId: string, entryId: string) => void
+  updateSkill: (id: string, patch: Partial<Pick<Skill, 'cur' | 'pct' | 'pr' | 'note'>>) => void
+  addSkillHist: (skillId: string, text: string) => void
 
   // metrics
   addMetricEntry: (metricId: string, value: number, date: string, note?: string) => void
@@ -99,6 +96,7 @@ interface Actions {
   addFood: (food: Omit<Food, 'id' | 'custom'>) => void
   deleteFood: (id: string) => void
   addMeal: (meal: { date: string; meal: MealType; foodId: string; quantity: number }) => void
+  addQuickMeal: (entry: { date: string; meal: MealType; name: string; calories: number; proteinG: number; carbsG: number; fatG: number }) => void
   deleteMeal: (id: string) => void
   setWater: (date: string, ml: number) => void
 
@@ -109,27 +107,26 @@ interface Actions {
   deleteSkip: (id: string) => void
 
   // recovery
-  addRecovery: (entry: Omit<RecoveryEntry, 'id'>) => void
-  deleteRecovery: (id: string) => void
+  updateRec: (patch: Partial<RecObj>) => void
+  toggleMob: (item: string) => void
 
   // programme
   setCurrentWeek: (week: number) => void
   toggleProgrammeDay: (week: number, day: WeekdayKey, kind: 'completed' | 'missed') => void
   setProgrammeNotes: (week: number, notes: string) => void
 
+  // roadmap
+  setRoadmapSel: (i: number) => void
+
   // milestones
   updateMilestone: (id: string, patch: Partial<Milestone>) => void
 
   // academy
-  updateAcademyVision: (patch: Partial<AcademyVision>) => void
-  addAcademyClass: (c: Omit<AcademyClass, 'id'>) => void
-  updateAcademyClass: (id: string, patch: Partial<AcademyClass>) => void
-  removeAcademyClass: (id: string) => void
-  toggleEquipment: (id: string) => void
-  updateEquipment: (id: string, patch: Partial<EquipmentItem>) => void
-  addEquipment: (item: Omit<EquipmentItem, 'id'>) => void
-  removeEquipment: (id: string) => void
-  updateFinancials: (patch: Partial<AcademyFinancials>) => void
+  updateAcad: (patch: Partial<Pick<AcadObj, 'rent' | 'instr' | 'util' | 'mkt' | 'ins' | 'misc' | 'setup'>>) => void
+  setAcadLv: (level: string, i: 0 | 1, value: number) => void
+  setAcadEq: (row: number, col: 1 | 2, value: number) => void
+  toggleAcadEq: (row: number) => void
+  toggleAcadMs: (i: number) => void
 
   // data management
   exportData: () => string
@@ -145,10 +142,9 @@ function foodById(foods: Food[], id: string) {
 
 /** Keys of AppState that represent persistable data (no action functions). */
 export const STATE_KEYS = [
-  'version', 'units', 'onboarded', 'profile', 'plan', 'workoutLogs', 'activeSession',
+  'version', 'units', 'onboarded', 'profile', 'plan', 'dayDone', 'workoutLogs', 'activeSession',
   'skills', 'metrics', 'metricEntries', 'nutritionTargets', 'foods', 'meals', 'water',
-  'runs', 'skips', 'recovery', 'programme', 'currentWeek', 'milestones',
-  'academyVision', 'academyClasses', 'academyEquipment', 'academyFinancials',
+  'runs', 'skips', 'rec', 'programme', 'currentWeek', 'roadmapSel', 'milestones', 'acad',
 ] as const
 
 /** Extract a plain data snapshot of the store (for cloud sync / export). */
@@ -168,9 +164,10 @@ export function applyState(partial: Partial<AppState>) {
   })
 }
 
+// In-memory store (no localStorage). Auth/onboarding/profile fields are
+// hydrated from the backend by Providers; all feature data lives in /api/*.
 export const useStore = create<Store>()(
-  persist(
-    (set, get) => ({
+  (set, get) => ({
       ...createInitialState(),
 
       // ------------------------------------------------- onboarding
@@ -266,6 +263,18 @@ export const useStore = create<Store>()(
         set((s) => ({ plan: s.plan.map((d) => (d.key === dayKey ? { ...d, ...patch } : d)) })),
 
       // ------------------------------------------------- workout session
+      toggleDayExercise: (date, exId) =>
+        set((s) => {
+          const list = s.dayDone[date] ?? []
+          const next = list.includes(exId) ? list.filter((x) => x !== exId) : [...list, exId]
+          return { dayDone: { ...s.dayDone, [date]: next } }
+        }),
+      markDayDone: (date, exIds) =>
+        set((s) => {
+          const merged = Array.from(new Set([...(s.dayDone[date] ?? []), ...exIds]))
+          return { dayDone: { ...s.dayDone, [date]: merged } }
+        }),
+
       startSession: (dayKey) => {
         const day = get().plan.find((d) => d.key === dayKey)
         if (!day || day.isRest) return
@@ -424,26 +433,10 @@ export const useStore = create<Store>()(
       // ------------------------------------------------- skills
       updateSkill: (id, patch) =>
         set((s) => ({ skills: s.skills.map((sk) => (sk.id === id ? { ...sk, ...patch } : sk)) })),
-      addSkillEntry: (skillId, entry) =>
-        set((s) => ({
-          skills: s.skills.map((sk) => {
-            if (sk.id !== skillId) return sk
-            const e: SkillEntry = { ...entry, id: uid('se') }
-            const bestHoldSeconds = Math.max(sk.bestHoldSeconds ?? 0, entry.holdSeconds ?? 0) || undefined
-            const bestReps = Math.max(sk.bestReps ?? 0, entry.reps ?? 0) || undefined
-            return {
-              ...sk,
-              history: [e, ...sk.history],
-              bestHoldSeconds,
-              bestReps,
-              currentProgressionId: entry.progressionId || sk.currentProgressionId,
-            }
-          }),
-        })),
-      deleteSkillEntry: (skillId, entryId) =>
+      addSkillHist: (skillId, text) =>
         set((s) => ({
           skills: s.skills.map((sk) =>
-            sk.id === skillId ? { ...sk, history: sk.history.filter((h) => h.id !== entryId) } : sk,
+            sk.id === skillId ? { ...sk, hist: [...sk.hist, { d: todayISO(), t: text }] } : sk,
           ),
         })),
 
@@ -481,6 +474,13 @@ export const useStore = create<Store>()(
           }
           return { meals: [entry, ...s.meals] }
         }),
+      addQuickMeal: ({ date, meal, name, calories, proteinG, carbsG, fatG }) =>
+        set((s) => ({
+          meals: [
+            { id: uid('meal'), date, meal, foodId: 'quick', foodName: name, quantity: 1, calories, proteinG, carbsG, fatG },
+            ...s.meals,
+          ],
+        })),
       deleteMeal: (id) => set((s) => ({ meals: s.meals.filter((m) => m.id !== id) })),
       setWater: (date, ml) =>
         set((s) => {
@@ -498,13 +498,11 @@ export const useStore = create<Store>()(
       deleteSkip: (id) => set((s) => ({ skips: s.skips.filter((k) => k.id !== id) })),
 
       // ------------------------------------------------- recovery
-      addRecovery: (entry) =>
-        set((s) => {
-          // one entry per date — replace if exists
-          const filtered = s.recovery.filter((r) => r.date !== entry.date)
-          return { recovery: [{ ...entry, id: uid('rec') }, ...filtered] }
-        }),
-      deleteRecovery: (id) => set((s) => ({ recovery: s.recovery.filter((r) => r.id !== id) })),
+      updateRec: (patch) => set((s) => ({ rec: { ...s.rec, ...patch } })),
+      toggleMob: (item) =>
+        set((s) => ({
+          rec: { ...s.rec, mob: s.rec.mob.includes(item) ? s.rec.mob.filter((m) => m !== item) : [...s.rec.mob, item] },
+        })),
 
       // ------------------------------------------------- programme
       setCurrentWeek: (week) => set({ currentWeek: Math.min(12, Math.max(1, week)) }),
@@ -532,36 +530,29 @@ export const useStore = create<Store>()(
       setProgrammeNotes: (week, notes) =>
         set((s) => ({ programme: s.programme.map((w) => (w.week === week ? { ...w, notes } : w)) })),
 
+      // ------------------------------------------------- roadmap
+      setRoadmapSel: (i) => set({ roadmapSel: i }),
+
       // ------------------------------------------------- milestones
       updateMilestone: (id, patch) =>
         set((s) => ({ milestones: s.milestones.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
 
       // ------------------------------------------------- academy
-      updateAcademyVision: (patch) => set((s) => ({ academyVision: { ...s.academyVision, ...patch } })),
-      addAcademyClass: (c) =>
-        set((s) => ({ academyClasses: [...s.academyClasses, { ...c, id: uid('cls') }] })),
-      updateAcademyClass: (id, patch) =>
-        set((s) => ({
-          academyClasses: s.academyClasses.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-        })),
-      removeAcademyClass: (id) =>
-        set((s) => ({ academyClasses: s.academyClasses.filter((c) => c.id !== id) })),
-      toggleEquipment: (id) =>
-        set((s) => ({
-          academyEquipment: s.academyEquipment.map((e) =>
-            e.id === id ? { ...e, acquired: !e.acquired } : e,
-          ),
-        })),
-      updateEquipment: (id, patch) =>
-        set((s) => ({
-          academyEquipment: s.academyEquipment.map((e) => (e.id === id ? { ...e, ...patch } : e)),
-        })),
-      addEquipment: (item) =>
-        set((s) => ({ academyEquipment: [...s.academyEquipment, { ...item, id: uid('eq') }] })),
-      removeEquipment: (id) =>
-        set((s) => ({ academyEquipment: s.academyEquipment.filter((e) => e.id !== id) })),
-      updateFinancials: (patch) =>
-        set((s) => ({ academyFinancials: { ...s.academyFinancials, ...patch } })),
+      updateAcad: (patch) => set((s) => ({ acad: { ...s.acad, ...patch } })),
+      setAcadLv: (level, i, value) =>
+        set((s) => {
+          const lv = { ...s.acad.lv }
+          const pair = [...lv[level]] as [number, number]
+          pair[i] = value
+          lv[level] = pair
+          return { acad: { ...s.acad, lv } }
+        }),
+      setAcadEq: (row, col, value) =>
+        set((s) => ({ acad: { ...s.acad, eq: s.acad.eq.map((r, i) => (i === row ? (r.map((v, j) => (j === col ? value : v)) as typeof r) : r)) } })),
+      toggleAcadEq: (row) =>
+        set((s) => ({ acad: { ...s.acad, eq: s.acad.eq.map((r, i) => (i === row ? (r.map((v, j) => (j === 3 ? (v ? 0 : 1) : v)) as typeof r) : r)) } })),
+      toggleAcadMs: (i) =>
+        set((s) => ({ acad: { ...s.acad, ms: s.acad.ms.map((m, j) => (j === i ? ([m[0], m[1] ? 0 : 1] as [string, number]) : m)) } })),
 
       // ------------------------------------------------- data management
       exportData: () => {
@@ -574,6 +565,7 @@ export const useStore = create<Store>()(
             units: s.units,
             onboarded: s.onboarded,
             profile: s.profile,
+            dayDone: s.dayDone,
             plan: s.plan,
             workoutLogs: s.workoutLogs,
             skills: s.skills,
@@ -585,14 +577,12 @@ export const useStore = create<Store>()(
             water: s.water,
             runs: s.runs,
             skips: s.skips,
-            recovery: s.recovery,
+            rec: s.rec,
             programme: s.programme,
             currentWeek: s.currentWeek,
+            roadmapSel: s.roadmapSel,
             milestones: s.milestones,
-            academyVision: s.academyVision,
-            academyClasses: s.academyClasses,
-            academyEquipment: s.academyEquipment,
-            academyFinancials: s.academyFinancials,
+            acad: s.acad,
           },
           null,
           2,
@@ -613,20 +603,4 @@ export const useStore = create<Store>()(
       },
       resetAll: () => set({ ...createInitialState() }),
     }),
-    {
-      name: 'calisthenics-athlete-os',
-      version: STORE_VERSION,
-      storage: createJSONStorage(() => userNamespacedStorage),
-      partialize: (s) => {
-        // persist everything except the action functions (zustand handles that)
-        const { ...rest } = s
-        return rest
-      },
-      merge: (persisted, current) => {
-        // deep-ish merge so new default keys appear for existing users
-        const p = (persisted ?? {}) as Partial<AppState>
-        return { ...current, ...p }
-      },
-    },
-  ),
 )

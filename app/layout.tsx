@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
+import './os.css'
 import Providers from '@/components/Providers'
 import { ToastViewport } from '@/components/Toast'
 

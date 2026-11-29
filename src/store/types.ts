@@ -126,35 +126,22 @@ export interface WorkoutLog {
 // ---------------------------------------------------------------------------
 // Skills Lab
 // ---------------------------------------------------------------------------
-export interface SkillProgression {
-  id: string
-  name: string
+export interface SkillHist {
+  d: ISODate // date
+  t: string // text note
 }
 
+// Matches the design reference's skill model.
 export interface Skill {
   id: string
   name: string
-  category: string
-  icon: string
-  description: string
-  progressions: SkillProgression[]
-  // user state
-  currentProgressionId: string
-  level: SkillLevel
-  bestHoldSeconds?: number
-  bestReps?: number
-  notes: string
-  history: SkillEntry[]
-  cautions?: string
-}
-
-export interface SkillEntry {
-  id: string
-  date: ISODate
-  progressionId: string
-  holdSeconds?: number
-  reps?: number
-  note?: string
+  vis: string // 'img:<key>' photo or a pose key
+  pct: number // 0-100 progress (editable)
+  cur: number // current step index
+  steps: string[] // progression ladder
+  pr: string // personal record (free text)
+  note: string
+  hist: SkillHist[]
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +202,7 @@ export interface MealEntry {
   proteinG: number
   carbsG: number
   fatG: number
+  sample?: boolean
 }
 
 export interface WaterEntry {
@@ -232,6 +220,7 @@ export interface RunEntry {
   durationMin: number
   rpe?: number
   routeNotes?: string
+  demo?: boolean
 }
 
 export interface SkipEntry {
@@ -246,17 +235,13 @@ export interface SkipEntry {
 // ---------------------------------------------------------------------------
 // Recovery
 // ---------------------------------------------------------------------------
-export interface RecoveryEntry {
-  id: string
-  date: ISODate
-  sleepHours: number
-  sleepQuality: number // 1-5
-  soreness: number // 1-5 (5 = very sore)
-  fatigue: number // 1-5
-  jointPain: number // 1-5
-  mood: number // 1-5
-  readiness: number // 1-5 (5 = fully ready) — self reported
-  note?: string
+export interface RecObj {
+  sleep: number // minutes
+  energy: number // 1-10
+  fatigue: number // 1-10
+  soreness: 'Low' | 'Moderate' | 'High'
+  readiness: number // 1-10
+  mob: string[] // completed mobility items
 }
 
 // ---------------------------------------------------------------------------
@@ -289,40 +274,17 @@ export interface Milestone {
 // ---------------------------------------------------------------------------
 // Academy planner
 // ---------------------------------------------------------------------------
-export interface AcademyVision {
-  name: string
-  tagline: string
-  mission: string
-  audience: string
-  location: string
-  goals: string
-}
-
-export interface AcademyClass {
-  id: string
-  name: string
-  level: string
-  priceMonthly: number
-  capacity: number
-  sessionsPerWeek: number
-}
-
-export interface EquipmentItem {
-  id: string
-  name: string
-  cost: number
-  acquired: boolean
-}
-
-export interface AcademyFinancials {
-  initialInvestment: number
-  monthlyRent: number
-  equipmentExpense: number
-  instructorExpense: number
-  marketing: number
-  otherMonthly: number
-  members: number
-  avgMembership: number
+export interface AcadObj {
+  rent: number
+  instr: number
+  util: number
+  mkt: number
+  ins: number
+  misc: number
+  setup: number
+  eq: [string, number, number, number][] // [name, qty, unitCost, included(0|1)]
+  lv: Record<string, [number, number]> // level -> [members, monthlyFee]
+  ms: [string, number][] // [milestone, done(0|1)]
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +296,7 @@ export interface AppState {
   onboarded: boolean
   profile: Profile
   plan: DayPlan[]
+  dayDone: Record<string, string[]> // ISODate -> completed exercise ids
   workoutLogs: WorkoutLog[]
   activeSession: ActiveSession | null
   skills: Skill[]
@@ -345,14 +308,12 @@ export interface AppState {
   water: WaterEntry[]
   runs: RunEntry[]
   skips: SkipEntry[]
-  recovery: RecoveryEntry[]
+  rec: RecObj
   programme: ProgrammeWeek[]
   currentWeek: number
+  roadmapSel: number
   milestones: Milestone[]
-  academyVision: AcademyVision
-  academyClasses: AcademyClass[]
-  academyEquipment: EquipmentItem[]
-  academyFinancials: AcademyFinancials
+  acad: AcadObj
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
-import TrainingPlan from '@/screens/TrainingPlan'
+import PlanBuilder from '@/screens/PlanBuilder'
 
 export default function Page() {
-  return <TrainingPlan />
+  return <PlanBuilder />
 }

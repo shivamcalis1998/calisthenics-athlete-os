@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/components/icons'
 
@@ -329,6 +330,42 @@ export function EmptyState({
 }
 
 // ---------------------------------------------------------------------------
+// Skeleton loaders
+// ---------------------------------------------------------------------------
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cn('animate-pulse rounded-lg bg-ink-600/60', className)} />
+}
+
+/** A generic screen skeleton: title + optional chip row + a grid of cards. */
+export function PageSkeleton({
+  chips = 0,
+  cards = 4,
+  columns = 2,
+}: {
+  chips?: number
+  cards?: number
+  columns?: 1 | 2 | 3
+}) {
+  const colCls = columns === 3 ? 'lg:grid-cols-3' : columns === 1 ? '' : 'lg:grid-cols-2'
+  return (
+    <div className="animate-fade-in">
+      <div className="mb-6">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="mt-2.5 h-4 w-72" />
+      </div>
+      {chips > 0 && (
+        <div className="mb-5 flex gap-2 overflow-hidden">
+          {Array.from({ length: chips }).map((_, i) => <Skeleton key={i} className="h-16 w-24 shrink-0" />)}
+        </div>
+      )}
+      <div className={cn('grid gap-4', colCls)}>
+        {Array.from({ length: cards }).map((_, i) => <Skeleton key={i} className="h-40" />)}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Modal
 // ---------------------------------------------------------------------------
 export function Modal({
@@ -346,6 +383,9 @@ export function Modal({
   footer?: React.ReactNode
   size?: 'sm' | 'md' | 'lg'
 }) {
+  const [mounted, setMounted] = React.useState(false)
+  React.useEffect(() => setMounted(true), [])
+
   React.useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -357,29 +397,31 @@ export function Modal({
     }
   }, [open, onClose])
 
-  if (!open) return null
+  if (!open || !mounted) return null
   const widths = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl' }
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose} />
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto overscroll-contain p-4 sm:p-6">
+      <div className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
+        style={{ maxHeight: '90dvh' }}
         className={cn(
-          'relative z-10 w-full rounded-t-3xl border border-line bg-ink-700 shadow-card animate-fade-in sm:rounded-2xl',
+          'relative z-10 my-auto flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-ink-700 shadow-card animate-fade-in',
           widths[size],
         )}
       >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-4">
           <h3 className="text-sm font-semibold text-white">{title}</h3>
           <button onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink-500 hover:text-white focus-ring">
             <Icons.X size={18} />
           </button>
         </div>
-        <div className="scroll-area max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-4">{footer}</div>}
+        <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <div className="flex shrink-0 justify-end gap-2 border-t border-line px-5 py-4">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

@@ -1,0 +1,77 @@
+// ============================================================================
+// Shared plan types + helpers for the backend-driven plan (day → sections →
+// exercises). Used by the Plan Builder, Today's Workout and the trainer.
+// ============================================================================
+export type Metric = 'reps' | 'hold' | 'duration' | 'distance'
+
+export interface PlanExercise {
+  id: string
+  name: string
+  metric: Metric
+  sets: number
+  reps?: string
+  holdSeconds?: string
+  restSeconds: number
+  weightKg?: number
+  notes?: string
+  skillTag?: string
+  imageUrl?: string
+}
+export interface PlanSection { id: string; name: string; exercises: PlanExercise[] }
+export interface PlanDay { key: string; label: string; title: string; focus: string; isRest: boolean; sections: PlanSection[] }
+
+export const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+
+export interface FlatExercise extends PlanExercise { sectionName: string }
+
+/** All exercises of a day in order, each tagged with its section name. */
+export function flattenExercises(day: PlanDay): FlatExercise[] {
+  return day.sections.flatMap((s) => s.exercises.map((e) => ({ ...e, sectionName: s.name })))
+}
+
+/** First integer in a hold/duration string like "12-20" → 12 (seconds). 0 if none. */
+export function parseHold(s?: string): number {
+  if (!s) return 0
+  const m = /(\d+)/.exec(s)
+  return m ? Number(m[1]) : 0
+}
+
+/** Short target label for an exercise ("6-8 reps", "12-20s", "30-40 min"). */
+export function targetLabel(e: PlanExercise): string {
+  if (e.metric === 'reps') return e.reps ? `${e.reps} reps` : '—'
+  if (e.metric === 'distance') return e.reps || '—'
+  if (e.metric === 'duration') return e.holdSeconds ? `${e.holdSeconds} sec` : '—'
+  return e.holdSeconds ? `${e.holdSeconds} sec` : '—'
+}
+
+export const dayCount = (day: PlanDay) => day.sections.reduce((n, s) => n + s.exercises.length, 0)
+
+/** First integer in a reps string like "6-8" → 6. */
+export function firstNum(s?: string): number {
+  if (!s) return 0
+  const m = /(\d+)/.exec(s)
+  return m ? Number(m[1]) : 0
+}
+
+/**
+ * Map an exercise to a progress-tracker metric (so a workout PR updates the
+ * Progress chart + Dashboard tiles). `kind` says whether the value is reps or
+ * seconds. Returns null when the movement has no tracked metric.
+ */
+export function exerciseMetric(e: { name: string; metric: Metric }): { id: string; kind: 'reps' | 'sec' } | null {
+  const n = e.name.toLowerCase()
+  const has = (s: string) => n.includes(s)
+  // seconds-based holds
+  if (has('planche') && e.metric === 'hold') return { id: 'm-planche', kind: 'sec' }
+  if (has('front lever')) return { id: 'm-frontlever', kind: 'sec' }
+  if (has('back lever')) return { id: 'm-backlever', kind: 'sec' }
+  if (has('l-sit') || has('lsit') || has('l sit')) return { id: 'm-lsit', kind: 'sec' }
+  if (has('human flag') || (has('flag') && e.metric === 'hold')) return { id: 'm-flag', kind: 'sec' }
+  if (has('handstand') && e.metric === 'hold') return { id: 'm-wallhs', kind: 'sec' }
+  // reps-based strength
+  if (has('dip')) return { id: 'm-dips', kind: 'reps' }
+  if (has('pull-up') || has('pullup') || has('pull up') || has('chin')) return { id: 'm-pullups', kind: 'reps' }
+  if (has('push-up') || has('pushup') || has('push up')) return { id: 'm-pushups', kind: 'reps' }
+  if (has('squat')) return { id: 'm-squats', kind: 'reps' }
+  return null
+}

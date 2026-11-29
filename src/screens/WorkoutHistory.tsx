@@ -1,19 +1,34 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from '@/components/router'
 import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, Button, Badge, PageHeader, EmptyState, Modal } from '@/components/ui'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { Card, Button, Badge, PageHeader, EmptyState, Modal, PageSkeleton } from '@/components/ui'
 import { toast } from '@/components/Toast'
 import { formatDate, formatDuration } from '@/lib/utils'
 import type { WorkoutLog } from '@/store/types'
 
 export default function WorkoutHistory() {
-  const logs = useStore((s) => s.workoutLogs)
-  const deleteLog = useStore((s) => s.deleteWorkoutLog)
+  const [logs, setLogs] = useState<WorkoutLog[]>(() => cacheGet<WorkoutLog[]>('sessions') ?? [])
+  const [loading, setLoading] = useState(() => !cacheHas('sessions'))
   const navigate = useNavigate()
   const [detail, setDetail] = useState<WorkoutLog | null>(null)
+
+  const load = useCallback(async () => {
+    try { const r = await api.getSessions(); const l = (r.logs ?? []) as WorkoutLog[]; setLogs(l); cacheSet('sessions', l) }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const deleteLog = (id: string) => {
+    const prev = logs
+    setLogs((l) => { const next = l.filter((x) => x.id !== id); cacheSet('sessions', next); return next })
+    api.deleteSession(id).catch(() => { setLogs(prev); toast.error('Delete failed') })
+  }
+
+  if (loading && logs.length === 0) return <PageSkeleton chips={0} cards={5} columns={1} />
 
   return (
     <div className="animate-fade-in">

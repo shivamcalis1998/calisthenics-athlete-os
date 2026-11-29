@@ -8,6 +8,7 @@ import { NAV_ITEMS, GROUP_LABELS, type NavItem } from './nav'
 import { useStore } from '@/store/useStore'
 import { useAuth } from '@/store/useAuth'
 import { Badge } from './ui'
+import { IconSprite } from './IconSprite'
 
 function Logo({ collapsed }: { collapsed?: boolean }) {
   return (
@@ -91,6 +92,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
+      <IconSprite />
       {/* Desktop sidebar */}
       <aside
         className={cn(
@@ -171,12 +173,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
           <div className="flex items-center gap-2">
             <NavLink
-              to="/today"
-              className="hidden items-center gap-1.5 rounded-xl bg-lime px-3.5 py-2 text-xs font-semibold text-ink-900 transition hover:bg-lime-300 focus-ring sm:inline-flex"
-            >
-              <Icons.Play size={13} /> Start Workout
-            </NavLink>
-            <NavLink
               to="/settings"
               className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-line bg-ink-600 text-xs font-bold text-lime focus-ring"
               title={authUser?.name ?? profile.name}
@@ -191,7 +187,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+        <main className="w-full flex-1 px-4 py-4 sm:px-6">{children}</main>
 
         {/* Mobile bottom nav */}
         <nav className="sticky bottom-0 z-40 grid grid-cols-5 border-t border-line bg-ink-800/95 backdrop-blur-md lg:hidden">

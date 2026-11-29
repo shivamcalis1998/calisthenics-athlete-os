@@ -1,14 +1,15 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Activity } from 'lucide-react'
 import { useAuth, type AuthUser } from '@/store/useAuth'
-import { useStore, snapshotState, applyState } from '@/store/useStore'
+import { useStore } from '@/store/useStore'
 import { getSupabaseBrowser, isSupabaseConfigured } from '@/lib/supabase/client'
-import { setActiveUserId } from '@/lib/userStorage'
-import { loadCloudState, saveCloudState } from '@/lib/sync'
+import { TEST_MODE } from '@/lib/flags'
 import type { Session, User } from '@supabase/supabase-js'
+
+const TEST_USER: AuthUser = { id: 'local-test', name: 'Test Athlete', provider: 'local' }
 
 function mapUser(u: User): AuthUser {
   const meta = u.user_metadata ?? {}
@@ -31,15 +32,16 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [sessionChecked, setSessionChecked] = useState(!isSupabaseConfigured)
   const router = useRouter()
   const pathname = usePathname() ?? '/'
-  const syncedId = useRef<string | null>(null)
 
   // 1) Resolve Supabase session (configured mode) and subscribe to changes.
   useEffect(() => {
-    const supabase = getSupabaseBrowser()
-    if (!supabase) {
+    if (TEST_MODE) {
+      if (!useAuth.getState().user) setUser(TEST_USER)
       setSessionChecked(true)
       return
     }
+    const supabase = getSupabaseBrowser()
+    if (!supabase) { setSessionChecked(true); return }
     let active = true
     supabase.auth.getUser().then(({ data }: { data: { user: User | null } }) => {
       if (!active) return
@@ -50,61 +52,42 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       setUser(session?.user ? mapUser(session.user) : null)
       setSessionChecked(true)
     })
-    return () => {
-      active = false
-      sub.subscription.unsubscribe()
-    }
+    return () => { active = false; sub.subscription.unsubscribe() }
   }, [setUser])
 
-  // 2) When the user changes, load their data (local cache + cloud) and sync back.
+  // 2) When the user is known, hydrate the few UI fields (onboarded, name,
+  //    current week) from the normalized backend. All feature data lives in
+  //    /api/* and is fetched per screen — no localStorage, no JSONB blob.
   useEffect(() => {
     if (!sessionChecked) return
     const uid = user?.id ?? null
-
-    if (!uid) {
-      setReady(true)
-      return
-    }
+    if (!uid) { setReady(true); return }
 
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
     setReady(false)
-    setActiveUserId(uid)
-    syncedId.current = uid
-
     ;(async () => {
-      // instant paint from per-user local cache
+      if (TEST_MODE) {
+        useStore.setState({ onboarded: true })
+        if (!cancelled) setReady(true)
+        return
+      }
       try {
-        await useStore.persist.rehydrate()
-      } catch {
-        /* no cache */
-      }
-      const supabase = getSupabaseBrowser()
-      if (supabase) {
-        const cloud = await loadCloudState(supabase, uid)
-        if (cancelled) return
-        if (cloud) {
-          applyState(cloud)
-        } else {
-          await saveCloudState(supabase, uid, snapshotState(useStore.getState()))
+        const res = await fetch('/api/profile', { cache: 'no-store' })
+        if (res.ok && !cancelled) {
+          const { profile, settings } = await res.json()
+          const cur = useStore.getState()
+          useStore.setState({
+            onboarded: settings?.onboarded ?? false,
+            currentWeek: settings?.current_week ?? cur.currentWeek,
+            units: settings?.units ?? cur.units,
+            profile: { ...cur.profile, name: profile?.name ?? cur.profile.name },
+          })
         }
-      }
+      } catch { /* leave in-memory defaults */ }
       if (!cancelled) setReady(true)
     })()
 
-    // debounced cloud save on any store change
-    const unsub = useStore.subscribe((state) => {
-      const supabase = getSupabaseBrowser()
-      if (!supabase || syncedId.current !== uid) return
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => saveCloudState(supabase, uid, snapshotState(state)), 1500)
-    })
-
-    return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-      unsub()
-    }
+    return () => { cancelled = true }
   }, [user?.id, sessionChecked, setReady])
 
   // 3) Light client-side gating (middleware also guards when Supabase is on).

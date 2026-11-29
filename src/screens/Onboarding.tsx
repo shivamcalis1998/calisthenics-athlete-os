@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { User, Ruler, Dumbbell, Sparkles, Footprints, CheckCircle2, ChevronRight } from 'lucide-react'
 import { useStore, type OnboardingData } from '@/store/useStore'
 import { useAuth } from '@/store/useAuth'
+import { api } from '@/lib/api/client'
 import { Button, Input, Field } from '@/components/ui'
 import { toast } from '@/components/Toast'
 
@@ -60,9 +61,39 @@ export default function Onboarding() {
       run10kMin: num('run10kMin'),
       skipMax: num('skipMax'),
     }
-    completeOnboarding(data)
+    completeOnboarding(data) // instant in-memory state for the UI
     toast.success('Profile ready — welcome aboard!')
     router.replace('/')
+    // Persist to the backend (seed the account, save profile + baselines).
+    void (async () => {
+      try {
+        await api.provision()
+        await api.saveProfile(
+          {
+            name: data.name, age: data.age, heightCm: data.heightCm, weightKg: data.weightKg,
+            baselines: {
+              pullUps: data.pullUps != null ? String(data.pullUps) : '',
+              dips: data.dips != null ? String(data.dips) : '',
+              pushUps: data.pushUps != null ? String(data.pushUps) : '',
+              totalPushUps: '',
+              lSitSeconds: data.lSitSeconds ?? 0,
+              wallHandstandSeconds: data.wallHandstandSeconds ?? 0,
+              running: '', injuries: '',
+            },
+          },
+          { onboarded: true },
+        )
+        const today = new Date().toISOString().slice(0, 10)
+        const base: [string, number | undefined][] = [
+          ['m-weight', data.weightKg], ['m-waist', data.waist], ['m-chest', data.chest],
+          ['m-shoulders', data.shoulders], ['m-arms', data.arms], ['m-thighs', data.thighs],
+          ['m-pullups', data.pullUps], ['m-dips', data.dips], ['m-pushups', data.pushUps],
+          ['m-squats', data.squats], ['m-lsit', data.lSitSeconds], ['m-wallhs', data.wallHandstandSeconds],
+          ['m-run5k', data.run5kMin], ['m-run10k', data.run10kMin], ['m-skip', data.skipMax],
+        ]
+        await Promise.all(base.filter(([, v]) => v != null && !Number.isNaN(v)).map(([id, v]) => api.addMetricEntry({ metricId: id, date: today, value: v as number })))
+      } catch { /* non-fatal — provisioning also happens lazily on first screen load */ }
+    })()
   }
 
   const StepIcon = current.icon

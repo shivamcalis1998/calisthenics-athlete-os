@@ -1,160 +1,138 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+// ============================================================================
+// Recovery — backend-driven (/api/recovery). Daily check-in (sleep, energy,
+// fatigue, soreness, readiness) + mobility checklist. Autosaves today's entry.
+// ============================================================================
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '@/lib/api/client'
+import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { useStore } from '@/store/useStore'
-import { Card, CardHeader, Button, Input, Textarea, Field, PageHeader, EmptyState, StatCard } from '@/components/ui'
-import { MultiLine } from '@/components/charts'
-import { toast } from '@/components/Toast'
-import { avg, formatDate, formatShortDate, round, todayISO } from '@/lib/utils'
-import type { RecoveryEntry } from '@/store/types'
+import { Card, CardHeader, Badge, RingProgress, PageHeader, PageSkeleton } from '@/components/ui'
+import { todayISO } from '@/lib/utils'
 
-const SCALE_FIELDS: { key: keyof RecoveryEntry; label: string; low: string; high: string; invert?: boolean }[] = [
-  { key: 'sleepQuality', label: 'Sleep quality', low: 'Poor', high: 'Excellent' },
-  { key: 'soreness', label: 'Muscle soreness', low: 'None', high: 'Severe', invert: true },
-  { key: 'fatigue', label: 'Fatigue', low: 'Fresh', high: 'Exhausted', invert: true },
-  { key: 'jointPain', label: 'Joint discomfort', low: 'None', high: 'Severe', invert: true },
-  { key: 'mood', label: 'Mood', low: 'Low', high: 'Great' },
-  { key: 'readiness', label: 'Training readiness', low: 'Not ready', high: 'Fully ready' },
-]
+const MOB = ['Wrist prep', 'Shoulder mobility', 'Hip openers', 'Thoracic spine', 'Hamstring stretch']
+const hrs = (min: number) => (min / 60).toFixed(1)
+
+interface Rec { sleep: number; energy: number; fatigue: number; soreness: 'Low' | 'Moderate' | 'High'; readiness: number; mob: string[] }
+interface Entry extends Rec { date: string }
+const DEFAULT_REC: Rec = { sleep: 420, energy: 7, fatigue: 3, soreness: 'Low', readiness: 7, mob: [] }
+
+function Slider({ label, value, min, max, step = 1, suffix, onChange }: { label: string; value: number; min: number; max: number; step?: number; suffix?: string; onChange: (v: number) => void }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between text-xs"><span className="label">{label}</span><b className="text-sm text-white">{suffix ? `${hrs(value)} h` : value}</b></div>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-ink-500 accent-lime" />
+    </div>
+  )
+}
 
 export default function Recovery() {
-  const recovery = useStore((s) => s.recovery)
-  const { addRecovery, deleteRecovery } = useStore()
-  const [date, setDate] = useState(todayISO())
-  const [sleepHours, setSleepHours] = useState('7.5')
-  const [scales, setScales] = useState<Record<string, number>>({
-    sleepQuality: 3, soreness: 2, fatigue: 2, jointPain: 1, mood: 3, readiness: 3,
-  })
-  const [note, setNote] = useState('')
+  const today = todayISO()
+  type RCache = { rec: Rec; entries: Entry[] }
+  const c0 = cacheGet<RCache>('recovery')
+  const [rec, setRec] = useState<Rec>(c0?.rec ?? DEFAULT_REC)
+  const [entries, setEntries] = useState<Entry[]>(c0?.entries ?? [])
+  const [loading, setLoading] = useState(() => !cacheHas('recovery'))
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const sorted = [...recovery].sort((a, b) => b.date.localeCompare(a.date))
+  const load = useCallback(async () => {
+    try {
+      const r = await api.getRecovery()
+      const es = (r.entries ?? []) as Entry[]
+      const todayE = es.find((e) => e.date === today)
+      const next = todayE ? { sleep: todayE.sleep, energy: todayE.energy, fatigue: todayE.fatigue, soreness: todayE.soreness, readiness: todayE.readiness, mob: todayE.mob ?? [] } : (es[0] ? { ...DEFAULT_REC } : DEFAULT_REC)
+      setRec(next); setEntries(es); cacheSet('recovery', { rec: next, entries: es })
+    } finally { setLoading(false) }
+  }, [today])
+  useEffect(() => { void load() }, [load])
 
-  const chartData = [...recovery]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-30)
-    .map((r) => ({ label: formatShortDate(r.date), readiness: r.readiness, fatigue: r.fatigue, sleep: round(r.sleepHours, 1) }))
-
-  const weekAvg = useMemo(() => {
-    const last7 = sorted.slice(0, 7)
-    if (!last7.length) return null
-    return {
-      readiness: round(avg(last7.map((r) => r.readiness)), 1),
-      sleep: round(avg(last7.map((r) => r.sleepHours)), 1),
-      fatigue: round(avg(last7.map((r) => r.fatigue)), 1),
-      soreness: round(avg(last7.map((r) => r.soreness)), 1),
-    }
-  }, [sorted])
-
-  // Caution: persistent high pain/fatigue over recent entries
-  const caution = useMemo(() => {
-    const last3 = sorted.slice(0, 3)
-    if (last3.length < 3) return null
-    const highPain = last3.every((r) => r.jointPain >= 4)
-    const highFatigue = last3.every((r) => r.fatigue >= 4)
-    if (highPain) return 'You have reported persistent joint discomfort for several days. Consider reducing load and seeking advice from a qualified physiotherapist or doctor.'
-    if (highFatigue) return 'Your fatigue has been consistently high. Prioritise sleep, nutrition and consider a deload. Persistent fatigue warrants professional advice.'
-    return null
-  }, [sorted])
-
-  const submit = () => {
-    addRecovery({
-      date,
-      sleepHours: Number(sleepHours) || 0,
-      sleepQuality: scales.sleepQuality,
-      soreness: scales.soreness,
-      fatigue: scales.fatigue,
-      jointPain: scales.jointPain,
-      mood: scales.mood,
-      readiness: scales.readiness,
-      note: note.trim() || undefined,
-    })
-    setNote('')
-    toast.success('Recovery logged')
+  const save = (next: Rec) => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => { void api.saveRecovery({ date: today, ...next }) }, 600)
   }
+  const update = (patch: Partial<Rec>) => setRec((prev) => { const next = { ...prev, ...patch }; cacheSet('recovery', { rec: next, entries }); save(next); return next })
+  const toggleMob = (m: string) => update({ mob: rec.mob.includes(m) ? rec.mob.filter((x) => x !== m) : [...rec.mob, m] })
+
+  if (loading && !c0) return <PageSkeleton chips={0} cards={3} columns={3} />
+
+  const sc = ({ Low: 3, Moderate: 2, High: 1 } as const)[rec.soreness]
+  const score = (rec.sleep / 480) * 3 + (rec.energy / 10) * 2.5 + ((10 - rec.fatigue) / 10) * 2.5 + (sc / 3) * 2
+  const pct = Math.min(100, Math.round(score * 10))
+  const status: [string, 'lime' | 'amber' | 'red', string] = pct >= 80 ? ['Good', 'lime', 'Ready for the planned session.'] : pct >= 60 ? ['Moderate', 'amber', 'Consider reducing volume or intensity.'] : ['Low', 'red', 'Prioritise rest, sleep and mobility today.']
 
   return (
-    <div className="animate-fade-in space-y-6">
-      <PageHeader title="Recovery" subtitle="Recovery drives adaptation. Log daily readiness to spot overtraining early." />
+    <div className="animate-fade-in pb-16">
+      <PageHeader title="Recovery" subtitle="Daily check-in — wellness tracking only, not medical advice." />
 
-      {caution && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-200/90">
-          <Icons.ShieldAlert size={18} className="mt-0.5 shrink-0 text-red-400" />
-          <div><span className="font-semibold text-red-300">Caution:</span> {caution}</div>
-        </div>
-      )}
-
-      {weekAvg && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard label="Avg readiness" value={weekAvg.readiness} unit="/5" icon="BatteryCharging" />
-          <StatCard label="Avg sleep" value={weekAvg.sleep} unit="h" icon="Moon" />
-          <StatCard label="Avg fatigue" value={weekAvg.fatigue} unit="/5" icon="BatteryLow" />
-          <StatCard label="Avg soreness" value={weekAvg.soreness} unit="/5" icon="Activity" />
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.2fr]">
-        <Card>
-          <CardHeader title="Log today" icon="PlusCircle" subtitle="One entry per day (replaces existing)" />
-          <div className="space-y-4 px-5 pb-5 pt-4">
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Date"><Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></Field>
-              <Field label="Sleep (hours)"><Input type="number" step="0.5" value={sleepHours} onChange={(e) => setSleepHours(e.target.value)} /></Field>
-            </div>
-            {SCALE_FIELDS.map((f) => (
-              <div key={f.key as string}>
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="label">{f.label}</span>
-                  <span className="font-mono text-sm text-lime">{scales[f.key as string]}/5</span>
-                </div>
-                <input
-                  type="range" min={1} max={5} value={scales[f.key as string]}
-                  onChange={(e) => setScales({ ...scales, [f.key as string]: Number(e.target.value) })}
-                  className="w-full accent-lime"
-                />
-                <div className="flex justify-between text-[10px] text-muted-soft"><span>{f.low}</span><span>{f.high}</span></div>
-              </div>
-            ))}
-            <Field label="Note"><Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Stress, niggles, context…" /></Field>
-            <Button variant="primary" icon="Check" className="w-full" onClick={submit}>Save recovery</Button>
-          </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="flex flex-col items-center p-5 text-center">
+          <div className="flex w-full items-center justify-between"><h3 className="text-sm font-semibold text-white">Overall status</h3><Badge tone={status[1]}>{status[0]}</Badge></div>
+          <div className="my-3"><RingProgress value={pct} size={140} stroke={12} label={`${pct}%`} sublabel="score" /></div>
+          <p className="text-sm text-muted">{status[2]}</p>
         </Card>
 
-        <div className="space-y-6">
-          <Card>
-            <CardHeader title="Weekly trends" icon="LineChart" subtitle="Readiness, fatigue & sleep" />
-            <div className="px-3 pb-4 pt-2">
-              <MultiLine data={chartData} series={[{ key: 'readiness', name: 'Readiness', color: '#80F02A' }, { key: 'fatigue', name: 'Fatigue', color: '#f0a84b' }, { key: 'sleep', name: 'Sleep (h)', color: '#3B8CF5' }]} />
-            </div>
-          </Card>
+        <Card className="p-5">
+          <CardHeader title="Today" icon="HeartPulse" className="px-0 pt-0" />
+          <dl className="mt-4 space-y-2.5 text-sm">
+            {[['Sleep', `${Math.floor(rec.sleep / 60)}h ${('0' + (rec.sleep % 60)).slice(-2)}m`], ['Readiness', `${rec.readiness}/10`], ['Soreness', rec.soreness], ['Energy', `${rec.energy}/10`], ['Fatigue', `${rec.fatigue}/10`]].map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between border-b border-line pb-2 last:border-0 last:pb-0"><dt className="text-muted">{k}</dt><dd className="font-semibold text-white">{v}</dd></div>
+            ))}
+          </dl>
+        </Card>
 
-          <Card>
-            <CardHeader title="History" icon="History" />
-            <div className="px-5 pb-5 pt-4">
-              {sorted.length === 0 ? (
-                <EmptyState icon="HeartPulse" title="No recovery logged" description="Your daily entries will build a readiness trend here." />
-              ) : (
-                <div className="scroll-area max-h-64 space-y-2 overflow-y-auto">
-                  {sorted.map((r) => (
-                    <div key={r.id} className="flex items-center gap-3 rounded-xl border border-line bg-ink-800/40 px-3.5 py-2.5">
-                      <span className={`flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold ${r.readiness >= 4 ? 'bg-lime/12 text-lime' : r.readiness >= 3 ? 'bg-amber-500/12 text-amber-300' : 'bg-red-500/12 text-red-300'}`}>{r.readiness}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs text-white">{formatDate(r.date)} · {r.sleepHours}h sleep</div>
-                        <div className="text-[11px] text-muted">Fatigue {r.fatigue} · Soreness {r.soreness} · Mood {r.mood}{r.note ? ` · ${r.note}` : ''}</div>
-                      </div>
-                      <button onClick={() => deleteRecovery(r.id)} className="rounded-md p-1.5 text-muted hover:bg-red-500/15 hover:text-red-300 focus-ring"><Icons.Trash2 size={14} /></button>
-                    </div>
-                  ))}
-                </div>
-              )}
+        <Card className="p-5">
+          <CardHeader title="Check-in" icon="SlidersHorizontal" className="px-0 pt-0" />
+          <div className="mt-4 space-y-4">
+            <Slider label="Sleep (hours)" value={rec.sleep} min={240} max={600} step={15} suffix="h" onChange={(v) => update({ sleep: v })} />
+            <Slider label="Readiness" value={rec.readiness} min={1} max={10} step={0.5} onChange={(v) => update({ readiness: v })} />
+            <Slider label="Energy" value={rec.energy} min={1} max={10} onChange={(v) => update({ energy: v })} />
+            <Slider label="Fatigue" value={rec.fatigue} min={1} max={10} onChange={(v) => update({ fatigue: v })} />
+            <div>
+              <span className="label mb-1.5 block">Muscle soreness</span>
+              <div className="inline-flex w-full rounded-xl border border-line bg-ink-800 p-1">
+                {(['Low', 'Moderate', 'High'] as const).map((x) => (
+                  <button key={x} onClick={() => update({ soreness: x })} className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${x === rec.soreness ? 'bg-lime text-ink-900' : 'text-muted hover:text-white'}`}>{x}</button>
+                ))}
+              </div>
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       </div>
 
-      <div className="flex items-start gap-2 rounded-xl border border-line bg-ink-800/40 p-3 text-[11px] text-muted-soft">
-        <Icons.Info size={14} className="mt-0.5 shrink-0" />
-        This tool supports self-monitoring only. It does not diagnose. For persistent pain or injury, consult a qualified medical professional.
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <Card className="p-5">
+          <CardHeader title="Mobility checklist" subtitle={`${rec.mob.length} / ${MOB.length} done`} icon="Activity" className="px-0 pt-0" />
+          <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+            {MOB.map((m) => {
+              const done = rec.mob.includes(m)
+              return (
+                <li key={m}>
+                  <button onClick={() => toggleMob(m)} aria-pressed={done} className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${done ? 'border-lime/40 bg-lime/10' : 'border-line bg-ink-700 hover:border-line-strong'}`}>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition ${done ? 'border-lime bg-lime text-ink-900' : 'border-[#5a6063] text-transparent'}`}><Icons.Check size={13} strokeWidth={3} /></span>
+                    <span className="flex-1 text-sm text-white">{m}</span>
+                    <span className="text-[11px] text-muted-soft">5 min</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+
+        <Card className="p-5">
+          <CardHeader title="Recent check-ins" icon="History" className="px-0 pt-0" />
+          {entries.length ? (
+            <ul className="mt-4 space-y-1.5">
+              {entries.slice(0, 7).map((e) => (
+                <li key={e.date} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
+                  <span className="shrink-0 text-xs text-muted-soft">{e.date}</span>
+                  <span className="flex-1 text-white">Readiness {e.readiness}/10</span>
+                  <span className="text-xs text-muted">{Math.floor(e.sleep / 60)}h sleep · {e.soreness}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-xs text-muted-soft">No check-ins logged yet.</p>}
+        </Card>
       </div>
     </div>
   )
