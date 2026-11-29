@@ -8,8 +8,10 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except static assets and image/favicon files.
+     * Match all request paths except Next internals, PWA files (manifest,
+     * service worker) and static assets — those must be served directly,
+     * not auth-gated.
      */
-    '/((?!_next/static|_next/image|favicon.svg|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|manifest.webmanifest|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|woff2?|ttf|webmanifest|txt|xml)$).*)',
   ],
 }

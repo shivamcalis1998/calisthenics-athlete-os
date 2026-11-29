@@ -3,16 +3,23 @@ import './globals.css'
 import './os.css'
 import Providers from '@/components/Providers'
 import { ToastViewport } from '@/components/Toast'
+import SWRegister from '@/components/SWRegister'
 
 export const metadata: Metadata = {
   title: 'Calisthenics Athlete OS',
   description: 'Build strength. Master control. Become an athlete.',
+  applicationName: 'Athlete OS',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: 'Athlete OS' },
+  formatDetection: { telephone: false },
+  icons: { icon: '/icon.svg', shortcut: '/icon.svg', apple: '/icon.svg' },
 }
 
 export const viewport: Viewport = {
-  themeColor: '#070809',
+  themeColor: '#090a0b',
   width: 'device-width',
   initialScale: 1,
+  maximumScale: 1,
   viewportFit: 'cover',
 }
 
@@ -30,6 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <Providers>{children}</Providers>
         <ToastViewport />
+        <SWRegister />
       </body>
     </html>
   )
