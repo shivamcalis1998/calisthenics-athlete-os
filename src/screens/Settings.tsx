@@ -1,12 +1,13 @@
 'use client'
 
+import { useState } from 'react'
 import { useStore } from '@/store/useStore'
 import { useAuth, signOut } from '@/store/useAuth'
 import { isSupabaseConfigured } from '@/lib/supabase/client'
 import { api } from '@/lib/api/client'
 import { cacheClear } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, Button, Input, Field, Badge, PageHeader } from '@/components/ui'
+import { Card, Button, Input, Field, Badge, PageHeader, Modal } from '@/components/ui'
 import { toast } from '@/components/Toast'
 import { downloadFile, todayISO } from '@/lib/utils'
 
@@ -35,6 +36,22 @@ export default function Settings() {
   }
   const doRefresh = () => { cacheClear(); toast.success('Refreshing data…'); setTimeout(() => location.reload(), 300) }
   const saveName = () => { void api.saveProfile({ name: profile.name || 'Athlete' }).catch(() => toast.error('Could not save name')) }
+
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const doReset = async () => {
+    setResetting(true)
+    try {
+      await api.resetAll()
+      cacheClear()
+      toast.success('All data has been reset')
+      setTimeout(() => location.reload(), 500)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Reset failed')
+      setResetting(false)
+      setResetOpen(false)
+    }
+  }
 
   return (
     <div className="animate-fade-in pb-16">
@@ -93,7 +110,47 @@ export default function Settings() {
             (workouts, diet, progress, cardio, recovery, academy plans) is saved privately to your account.
           </p>
         </Card>
+
+        {/* Danger zone */}
+        <Card className="border-red-500/25 p-5 lg:col-span-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-500/10 text-red-300"><Icons.AlertTriangle size={16} /></span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-white">Reset all data</h3>
+              <p className="truncate text-xs text-muted">Permanently wipe every workout, recovery, nutrition, cardio, skill and progress entry.</p>
+            </div>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-muted">
+            This clears all your logged progress and restores a fresh 12-week programme, skill ladders at 0%
+            and default plan. Your account and display name are kept. <span className="font-semibold text-red-300">This cannot be undone.</span>
+          </p>
+          <div className="mt-4">
+            <Button variant="danger" icon="Trash2" onClick={() => setResetOpen(true)} className="w-full sm:w-auto">Reset all data</Button>
+          </div>
+        </Card>
       </div>
+
+      <Modal
+        open={resetOpen}
+        onClose={() => !resetting && setResetOpen(false)}
+        title="Reset all data?"
+        size="sm"
+        footer={
+          <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" onClick={() => setResetOpen(false)} disabled={resetting} className="w-full sm:w-auto">Cancel</Button>
+            <Button variant="danger" icon="Trash2" onClick={() => void doReset()} disabled={resetting} className="w-full sm:w-auto">
+              {resetting ? 'Resetting…' : 'Yes, reset everything'}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed text-muted">
+          Every workout log, recovery check-in, nutrition entry, cardio session, skill progress and personal
+          best will be permanently deleted and your plan reset to its defaults. Your account stays signed in.
+          <br /><br />
+          <span className="font-semibold text-red-300">This action cannot be undone.</span>
+        </p>
+      </Modal>
     </div>
   )
 }

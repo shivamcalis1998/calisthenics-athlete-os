@@ -33,6 +33,8 @@ export const api = {
   catalog: () => get<any>('/api/catalog'),
   bootstrap: () => get<any>('/api/bootstrap'),
   provision: () => post<{ ok: true }>('/api/bootstrap'),
+  // Wipe all progress and restore fresh defaults (keeps the account/profile).
+  resetAll: () => post<{ ok: true }>('/api/reset'),
 
   // profile + settings
   getProfile: () => get<any>('/api/profile'),
