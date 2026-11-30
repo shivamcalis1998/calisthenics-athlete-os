@@ -22,7 +22,7 @@ function mapUser(u: User): AuthUser {
   }
 }
 
-const PUBLIC = ['/login', '/auth']
+const PUBLIC = ['/login', '/auth', '/privacy', '/terms']
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   const user = useAuth((s) => s.user)

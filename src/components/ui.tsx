@@ -36,16 +36,16 @@ export function CardHeader({
 }) {
   const Icon = icon ? (Icons[icon] as React.ElementType) : null
   return (
-    <div className={cn('flex items-start justify-between gap-3 px-5 pt-5', className)}>
-      <div className="flex items-start gap-3">
+    <div className={cn('flex items-start justify-between gap-3', className)}>
+      <div className="flex min-w-0 items-center gap-3">
         {Icon && (
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lime/10 text-lime">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lime/10 text-lime">
             <Icon size={16} />
           </span>
         )}
-        <div>
-          <h3 className="text-sm font-semibold text-white">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold leading-tight text-white">{title}</h3>
+          {subtitle && <p className="mt-0.5 text-xs leading-tight text-muted">{subtitle}</p>}
         </div>
       </div>
       {action}
@@ -104,12 +104,12 @@ export function Button({
 // ---------------------------------------------------------------------------
 // Inputs
 // ---------------------------------------------------------------------------
-export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn('input-base', props.className)} {...props} />
+export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
+  return <input className={cn('input-base', className)} {...props} />
 }
 
-export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={cn('input-base min-h-[80px] resize-y', props.className)} {...props} />
+export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea className={cn('input-base min-h-[80px] resize-y leading-relaxed', className)} {...props} />
 }
 
 export function Select({

@@ -2,13 +2,14 @@
 
 // ============================================================================
 // Recovery — backend-driven (/api/recovery). Daily check-in (sleep, energy,
-// fatigue, soreness, readiness) + mobility checklist. Autosaves today's entry.
+// fatigue, soreness, readiness) + mobility checklist. Explicit Save per day.
 // ============================================================================
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Badge, RingProgress, PageHeader, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Button, Badge, RingProgress, PageHeader, PageSkeleton } from '@/components/ui'
+import { toast } from '@/components/Toast'
 import { todayISO } from '@/lib/utils'
 
 const MOB = ['Wrist prep', 'Shoulder mobility', 'Hip openers', 'Thoracic spine', 'Hamstring stretch']
@@ -34,25 +35,37 @@ export default function Recovery() {
   const [rec, setRec] = useState<Rec>(c0?.rec ?? DEFAULT_REC)
   const [entries, setEntries] = useState<Entry[]>(c0?.entries ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('recovery'))
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
     try {
       const r = await api.getRecovery()
       const es = (r.entries ?? []) as Entry[]
       const todayE = es.find((e) => e.date === today)
-      const next = todayE ? { sleep: todayE.sleep, energy: todayE.energy, fatigue: todayE.fatigue, soreness: todayE.soreness, readiness: todayE.readiness, mob: todayE.mob ?? [] } : (es[0] ? { ...DEFAULT_REC } : DEFAULT_REC)
-      setRec(next); setEntries(es); cacheSet('recovery', { rec: next, entries: es })
+      const next = todayE ? { sleep: todayE.sleep, energy: todayE.energy, fatigue: todayE.fatigue, soreness: todayE.soreness, readiness: todayE.readiness, mob: todayE.mob ?? [] } : DEFAULT_REC
+      setRec(next); setEntries(es); setDirty(false); cacheSet('recovery', { rec: next, entries: es })
     } finally { setLoading(false) }
   }, [today])
   useEffect(() => { void load() }, [load])
 
-  const save = (next: Rec) => {
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => { void api.saveRecovery({ date: today, ...next }) }, 600)
-  }
-  const update = (patch: Partial<Rec>) => setRec((prev) => { const next = { ...prev, ...patch }; cacheSet('recovery', { rec: next, entries }); save(next); return next })
+  // Edits stay local until the user explicitly saves.
+  const update = (patch: Partial<Rec>) => { setRec((prev) => ({ ...prev, ...patch })); setDirty(true) }
   const toggleMob = (m: string) => update({ mob: rec.mob.includes(m) ? rec.mob.filter((x) => x !== m) : [...rec.mob, m] })
+
+  const saveNow = async () => {
+    setSaving(true)
+    try {
+      await api.saveRecovery({ date: today, ...rec })
+      setEntries((prev) => {
+        const next = [{ date: today, ...rec }, ...prev.filter((e) => e.date !== today)].sort((a, b) => b.date.localeCompare(a.date))
+        cacheSet('recovery', { rec, entries: next })
+        return next
+      })
+      setDirty(false)
+      toast.success('Recovery check-in saved')
+    } catch { toast.error('Could not save') } finally { setSaving(false) }
+  }
 
   if (loading && !c0) return <PageSkeleton chips={0} cards={3} columns={3} />
 
@@ -63,7 +76,14 @@ export default function Recovery() {
 
   return (
     <div className="animate-fade-in pb-16">
-      <PageHeader title="Recovery" subtitle="Daily check-in — wellness tracking only, not medical advice." />
+      <PageHeader title="Recovery" subtitle="Daily check-in — wellness tracking only, not medical advice."
+        action={
+          <div className="flex items-center gap-2">
+            {dirty && <Badge tone="amber">Unsaved</Badge>}
+            <Button variant="primary" icon="Save" disabled={!dirty || saving} onClick={() => void saveNow()}>{saving ? 'Saving…' : 'Save check-in'}</Button>
+          </div>
+        }
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="flex flex-col items-center p-5 text-center">

@@ -102,11 +102,11 @@ export default function SkillDetail() {
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="label mb-1.5 block">Personal record</span>
-              <Input value={skill.pr} onChange={(e) => update({ pr: e.target.value })} placeholder="e.g. 8 sec" />
+              <Input className="h-11" value={skill.pr} onChange={(e) => update({ pr: e.target.value })} placeholder="e.g. 8 sec" />
             </label>
-            <div>
+            <div className="block">
               <span className="label mb-1.5 block">Next progression</span>
-              <div className="flex h-10 items-center text-sm font-medium text-white">{skill.steps[cur + 1] || 'Mastered 🎉'}</div>
+              <div className="flex h-11 items-center rounded-xl border border-line bg-ink-700/60 px-3.5 text-sm font-medium text-white">{skill.steps[cur + 1] || 'Mastered 🎉'}</div>
             </div>
             <div className="sm:col-span-2">
               <div className="mb-1.5 flex items-center justify-between">

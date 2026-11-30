@@ -51,6 +51,8 @@ const EMPTY_DASH: DashState = {
   milestones: [],
 }
 
+interface RecEntry { date: string; readiness: number; sleep: number; soreness: 'Low' | 'Moderate' | 'High'; energy?: number; fatigue?: number }
+
 const phaseFor = (week: number) => (week <= 4 ? 1 : week <= 8 ? 2 : 3) as 1 | 2 | 3
 const phaseNameFor = (p: number) => (p === 1 ? 'Foundation' : p === 2 ? 'Strength & Skill Development' : 'Consolidation & Testing')
 
@@ -92,6 +94,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(!cacheHas('dashboard'))
   const authUser = useAuth((s) => s.user)
   const navigate = useNavigate()
+  const [recEntries, setRecEntries] = useState<RecEntry[]>(() => cacheGet<RecEntry[]>('dash-rec') ?? [])
 
   useEffect(() => {
     let alive = true
@@ -102,6 +105,10 @@ export default function Dashboard() {
         const adapted = adaptBootstrap(b)
         if (alive) { setState(adapted); cacheSet('dashboard', adapted) }
       } catch { /* keep cached/empty state */ } finally { if (alive) setLoading(false) }
+      try {
+        const rc = await api.getRecovery()
+        if (alive) { const es = (rc.entries ?? []) as RecEntry[]; setRecEntries(es); cacheSet('dash-rec', es) }
+      } catch { /* ignore */ }
     })()
     return () => { alive = false }
   }, [])
@@ -169,13 +176,12 @@ export default function Dashboard() {
     }
   }, [state.meals, state.nutritionTargets])
 
-  // Recovery
-  const rec = state.rec
-  // Readiness trend from the user's recent sessions (empty until they train/log).
-  const hasRecovery = rec.readiness > 0 || rec.sleep > 0 || state.workoutLogs.length > 0
-  const recBars = hasRecovery
-    ? state.workoutLogs.slice(0, 16).reverse().map((_, i, a) => 20 + Math.round((i / Math.max(1, a.length - 1)) * 50))
-    : []
+  // Recovery — real readiness trend from logged check-ins (/api/recovery)
+  const latestRec = recEntries[0]
+  const rec = latestRec
+    ? { sleep: latestRec.sleep, energy: latestRec.energy ?? 0, fatigue: latestRec.fatigue ?? 0, soreness: latestRec.soreness, readiness: latestRec.readiness, mob: [] as string[] }
+    : state.rec
+  const recBars = recEntries.slice(0, 14).reverse().map((e) => Math.max(3, Math.round((e.readiness || 0) * 7)))
 
   // Milestones
   const nextMilestone = state.milestones.find((m) => !m.achieved)
