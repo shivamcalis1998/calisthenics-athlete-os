@@ -6,13 +6,15 @@
 // uploads to Supabase Storage. This screen talks to the backend directly
 // (not the legacy Zustand store).
 // ============================================================================
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
 import {
-  Button, Card, Modal, Input, Textarea, Select, Field, Badge, EmptyState, PageHeader, PageSkeleton,
+  Button, Card, Modal, Input, Textarea, Select, Field, Badge, EmptyState, PageHeader,
 } from '@/components/ui'
+import { Stagger } from '@/components/motion'
+import { PlanSkeleton } from '@/components/skeletons'
 
 type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
@@ -31,6 +33,45 @@ interface Exercise {
 interface Section { id: string; name: string; exercises: Exercise[] }
 interface Day { key: string; label: string; title: string; focus: string; isRest: boolean; sections: Section[] }
 
+// A catalog exercise suggestion (from /api/catalog → exercise_catalog rows).
+interface CatalogExercise {
+  id: string
+  name: string
+  metric: Metric
+  default_sets?: number | null
+  default_reps?: string | null
+  default_hold?: string | null
+  rest_seconds?: number | null
+  notes?: string | null
+  skill_tag?: string | null
+}
+
+// Trackable benchmark movements (aligned with the metric catalog) offered at
+// the top of the exercise library so they map cleanly to the Progress tracker.
+const BENCHMARK_EXERCISES: CatalogExercise[] = [
+  { id: 'bm-pullups', name: 'Pull-ups', metric: 'reps', default_sets: 3, default_reps: 'max', rest_seconds: 120 },
+  { id: 'bm-dips', name: 'Dips', metric: 'reps', default_sets: 3, default_reps: 'max', rest_seconds: 120 },
+  { id: 'bm-pushups', name: 'Push-ups', metric: 'reps', default_sets: 3, default_reps: 'max', rest_seconds: 90 },
+  { id: 'bm-squats', name: 'Squats', metric: 'reps', default_sets: 3, default_reps: 'max', rest_seconds: 90 },
+  { id: 'bm-planche', name: 'Planche hold', metric: 'hold', default_sets: 4, default_hold: '10', rest_seconds: 90, skill_tag: 'planche' },
+  { id: 'bm-frontlever', name: 'Front lever hold', metric: 'hold', default_sets: 4, default_hold: '5', rest_seconds: 90, skill_tag: 'frontlever' },
+  { id: 'bm-backlever', name: 'Back lever hold', metric: 'hold', default_sets: 3, default_hold: '5', rest_seconds: 90, skill_tag: 'backlever' },
+  { id: 'bm-lsit', name: 'L-sit', metric: 'hold', default_sets: 4, default_hold: '15', rest_seconds: 75 },
+  { id: 'bm-flag', name: 'Human flag hold', metric: 'hold', default_sets: 3, default_hold: '5', rest_seconds: 90 },
+  { id: 'bm-handstand', name: 'Wall handstand', metric: 'hold', default_sets: 3, default_hold: '30', rest_seconds: 90, skill_tag: 'handstand' },
+  { id: 'bm-run1k', name: '1 km run', metric: 'distance', default_sets: 1, default_reps: '1', rest_seconds: 0 },
+  { id: 'bm-run5k', name: '5 km run', metric: 'distance', default_sets: 1, default_reps: '5', rest_seconds: 0 },
+  { id: 'bm-run10k', name: '10 km run', metric: 'distance', default_sets: 1, default_reps: '10', rest_seconds: 0 },
+  { id: 'bm-skip', name: 'Skipping', metric: 'reps', default_sets: 3, default_reps: '100', rest_seconds: 60 },
+]
+
+// Common section names offered as suggestions (alongside the user's own).
+const SECTION_SUGGESTIONS = [
+  'Warm-up', 'Mobility', 'Skill', 'Static Skills', 'Strength', 'Push Strength',
+  'Pull Strength', 'Core', 'Core Control', 'Conditioning', 'Cardio', 'Endurance',
+  'Accessory', 'Finisher', 'Cool-down', 'Stretching',
+]
+
 const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 const uid = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)
@@ -47,6 +88,26 @@ export default function PlanBuilder() {
 
   // exercise editor modal
   const [editor, setEditor] = useState<{ dayKey: string; sectionId: string; draft: Exercise; isNew: boolean } | null>(null)
+
+  // catalog exercise suggestions (for the "add exercise" library picker)
+  const [catalog, setCatalog] = useState<CatalogExercise[]>(() => cacheGet<CatalogExercise[]>('catalog-ex') ?? [])
+  useEffect(() => {
+    if (cacheHas('catalog-ex')) return
+    api.catalog()
+      .then((c) => { const ex = (c.exercises ?? []) as CatalogExercise[]; setCatalog(ex); cacheSet('catalog-ex', ex) })
+      .catch(() => { /* suggestions are optional */ })
+  }, [])
+
+  // section-name suggestions = curated defaults + names already used in the plan
+  const sectionSuggestions = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const name of [...SECTION_SUGGESTIONS, ...plan.flatMap((d) => d.sections.map((s) => s.name))]) {
+      const n = name.trim()
+      if (n && !seen.has(n.toLowerCase())) { seen.add(n.toLowerCase()); out.push(n) }
+    }
+    return out
+  }, [plan])
 
   const load = useCallback(async () => {
     setError(null)
@@ -103,8 +164,8 @@ export default function PlanBuilder() {
   const mutateSection = (dayKey: string, sectionId: string, fn: (s: Section) => Section) =>
     mutateSections(dayKey, (secs) => secs.map((s) => (s.id === sectionId ? fn(s) : s)))
 
-  const addSection = (dayKey: string) =>
-    mutateSections(dayKey, (secs) => [...secs, { id: uid(), name: 'New section', exercises: [] }])
+  const addSection = (dayKey: string, name = '') =>
+    mutateSections(dayKey, (secs) => [...secs, { id: uid(), name, exercises: [] }])
   const renameSection = (dayKey: string, id: string, name: string) =>
     mutateSection(dayKey, id, (s) => ({ ...s, name }))
   const deleteSection = (dayKey: string, id: string) =>
@@ -150,12 +211,12 @@ export default function PlanBuilder() {
     setEditor(null)
   }
 
-  if (loading) return <PageSkeleton chips={7} cards={3} columns={1} />
+  if (loading) return <PlanSkeleton />
 
   const day = plan.find((d) => d.key === active)
 
   return (
-    <div className="animate-fade-in pb-24">
+    <Stagger className="pb-24">
       <PageHeader
         title="Plan Builder"
         subtitle="Build your week: add sections, exercises, and images. Saved to your account."
@@ -180,10 +241,10 @@ export default function PlanBuilder() {
           <button
             key={d.key}
             onClick={() => setActive(d.key)}
-            className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
               d.key === active
-                ? 'border-lime/40 bg-lime/15 text-lime'
-                : 'border-line bg-ink-700 text-muted hover:text-white'
+                ? 'border border-lime/40 bg-lime/15 text-lime'
+                : 'glass-chip text-muted hover:text-white'
             }`}
           >
             {d.label.slice(0, 3)}
@@ -193,7 +254,7 @@ export default function PlanBuilder() {
       </div>
 
       {day && (
-        <div className="space-y-4">
+        <Stagger className="space-y-4">
           {/* Day header (editable title/focus) */}
           <Card className="p-5">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -210,7 +271,19 @@ export default function PlanBuilder() {
           {day.sections.length === 0 && (
             <Card className="p-8">
               <EmptyState icon="Layers" title="No sections yet" description="Add a section like Warm-up, Skill or Core to start building this day."
-                action={<Button variant="primary" size="sm" icon="Plus" onClick={() => addSection(day.key)}>Add section</Button>} />
+                action={
+                  <div className="flex flex-col items-center gap-3">
+                    <Button variant="primary" size="sm" icon="Plus" onClick={() => addSection(day.key)}>Add section</Button>
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {SECTION_SUGGESTIONS.slice(0, 6).map((n) => (
+                        <button key={n} onClick={() => addSection(day.key, n)}
+                          className="rounded-full border border-line-strong bg-ink-700 px-2.5 py-1 text-xs text-muted transition hover:border-lime/40 hover:text-lime">
+                          + {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                } />
             </Card>
           )}
 
@@ -221,8 +294,10 @@ export default function PlanBuilder() {
                 <input
                   value={s.name}
                   onChange={(e) => renameSection(day.key, s.id, e.target.value)}
-                  placeholder="Section name"
+                  placeholder="Section name — pick or type"
                   aria-label="Section name"
+                  list="plan-section-names"
+                  autoComplete="off"
                   className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-white outline-none transition placeholder:text-muted-soft hover:border-line-strong hover:bg-ink-600 focus:border-lime/50 focus:bg-ink-600"
                 />
                 <Icons.Pencil size={13} className="shrink-0 text-muted-soft" />
@@ -273,32 +348,52 @@ export default function PlanBuilder() {
           ))}
 
           {day.sections.length > 0 && (
-            <Button variant="outline" size="md" icon="Plus" onClick={() => addSection(day.key)}>Add section</Button>
+            <div className="space-y-2.5">
+              <Button variant="outline" size="md" icon="Plus" onClick={() => addSection(day.key)}>Add section</Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium uppercase tracking-wide text-muted-soft">Quick add:</span>
+                {SECTION_SUGGESTIONS.filter((n) => !day.sections.some((s) => s.name.toLowerCase() === n.toLowerCase())).slice(0, 7).map((n) => (
+                  <button key={n} onClick={() => addSection(day.key, n)}
+                    className="rounded-full border border-line-strong bg-ink-700 px-2.5 py-1 text-xs text-muted transition hover:border-lime/40 hover:text-lime">
+                    + {n}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
-        </div>
+        </Stagger>
       )}
+
+      {/* Shared suggestion list for every section-name input */}
+      <datalist id="plan-section-names">
+        {sectionSuggestions.map((n) => <option key={n} value={n} />)}
+      </datalist>
 
       {editor && (
         <ExerciseEditor
           editor={editor}
           sections={plan.find((d) => d.key === editor.dayKey)?.sections ?? []}
+          catalog={catalog}
           onChange={(draft) => setEditor((e) => (e ? { ...e, draft } : e))}
           onClose={() => setEditor(null)}
           onSave={commitEditor}
         />
       )}
-    </div>
+    </Stagger>
   )
 }
 
 // ---------------------------------------------------------------------------
 // Exercise editor modal (fields + image upload + section picker)
 // ---------------------------------------------------------------------------
+const METRIC_LABEL: Record<Metric, string> = { reps: 'Reps', hold: 'Hold', duration: 'Duration', distance: 'Distance' }
+
 function ExerciseEditor({
-  editor, sections, onChange, onClose, onSave,
+  editor, sections, catalog, onChange, onClose, onSave,
 }: {
   editor: { dayKey: string; sectionId: string; draft: Exercise; isNew: boolean }
   sections: Section[]
+  catalog: CatalogExercise[]
   onChange: (draft: Exercise) => void
   onClose: () => void
   onSave: (targetSectionId: string) => void
@@ -307,9 +402,41 @@ function ExerciseEditor({
   const [targetSection, setTargetSection] = useState(editor.sectionId)
   const [uploading, setUploading] = useState(false)
   const [uploadErr, setUploadErr] = useState<string | null>(null)
+  const [sugOpen, setSugOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const set = (patch: Partial<Exercise>) => onChange({ ...draft, ...patch })
   const isHold = draft.metric === 'hold' || draft.metric === 'duration'
+
+  // Library = trackable benchmarks first, then the catalog (deduped by name).
+  const pool = useMemo(() => {
+    const seen = new Set<string>()
+    const out: CatalogExercise[] = []
+    for (const c of [...BENCHMARK_EXERCISES, ...catalog]) {
+      const k = c.name.trim().toLowerCase()
+      if (k && !seen.has(k)) { seen.add(k); out.push(c) }
+    }
+    return out
+  }, [catalog])
+  const q = draft.name.trim().toLowerCase()
+  const matches = (q ? pool.filter((c) => c.name.toLowerCase().includes(q)) : pool).slice(0, 14)
+
+  // Picking a library exercise fills the name AND sensible defaults, so it maps
+  // cleanly during the workout + progress tracking.
+  const pickCatalog = (c: CatalogExercise) => {
+    const m = c.metric
+    onChange({
+      ...draft,
+      name: c.name,
+      metric: m,
+      sets: c.default_sets || draft.sets || 3,
+      reps: m === 'reps' || m === 'distance' ? (c.default_reps ?? '') : draft.reps,
+      holdSeconds: m === 'hold' || m === 'duration' ? (c.default_hold ?? '') : draft.holdSeconds,
+      restSeconds: c.rest_seconds ?? draft.restSeconds,
+      notes: c.notes ?? draft.notes,
+      skillTag: c.skill_tag ?? draft.skillTag,
+    })
+    setSugOpen(false)
+  }
 
   const onFile = async (file: File) => {
     setUploading(true)
@@ -337,8 +464,41 @@ function ExerciseEditor({
       }
     >
       <div className="space-y-3">
-        <Field label="Name">
-          <Input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Planche leans" autoFocus />
+        <Field label="Name" hint="Pick from the library to auto-fill the details, or just type your own.">
+          <div className="relative">
+            <Input
+              value={draft.name}
+              onChange={(e) => { set({ name: e.target.value }); setSugOpen(true) }}
+              onFocus={() => setSugOpen(true)}
+              onBlur={() => setTimeout(() => setSugOpen(false), 150)}
+              placeholder="e.g. Pull-ups, Dips, Running…"
+              autoComplete="off"
+              autoFocus
+            />
+            {sugOpen && matches.length > 0 && (
+              <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-60 overflow-y-auto rounded-xl border border-line-strong bg-ink-700 shadow-card">
+                <div className="sticky top-0 border-b border-line bg-ink-700 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-soft">
+                  Exercise library
+                </div>
+                {matches.map((c) => {
+                  const target = c.metric === 'hold' || c.metric === 'duration' ? (c.default_hold ? `${c.default_hold}s` : '') : (c.default_reps ?? '')
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pickCatalog(c)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-white transition hover:bg-ink-600"
+                    >
+                      <Icons.Dumbbell size={14} className="shrink-0 text-lime" />
+                      <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                      <span className="shrink-0 text-[11px] text-muted-soft">{METRIC_LABEL[c.metric]}{target ? ` · ${target}` : ''}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </Field>
 
         <div className="grid grid-cols-2 gap-3">

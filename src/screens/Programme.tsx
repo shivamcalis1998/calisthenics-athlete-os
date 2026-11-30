@@ -5,10 +5,13 @@
 // per-week completion. The phase curriculum (goals/targets) is reference text.
 // ============================================================================
 import { useCallback, useEffect, useState } from 'react'
+import { motion } from 'framer-motion'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Badge, Button, RingProgress, ProgressBar, PageHeader, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Badge, Button, RingProgress, ProgressBar, PageHeader } from '@/components/ui'
+import { ProgrammeSkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 
 const WEEKDAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
@@ -49,7 +52,7 @@ export default function Programme() {
   }, [])
   useEffect(() => { void load() }, [load])
 
-  if (loading && !c0) return <PageSkeleton chips={6} cards={4} columns={2} />
+  if (loading && !c0) return <ProgrammeSkeleton />
 
   const weekCompletion = (w: number) => {
     const pw = programme.find((p) => p.week === w)
@@ -68,7 +71,7 @@ export default function Programme() {
   const pctAll = Math.round(((cur - 0.5) / 12) * 100)
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="12-Week Programme" subtitle={`Week ${cur} of 12 · Phase ${pi + 1}. Tap a week to view it.`} />
 
       {/* overview */}
@@ -89,13 +92,13 @@ export default function Programme() {
         {PROG.map((p, i) => {
           const n = i + 1, done = n < cur, isCur = n === cur, dl = p[0] === 'Deload'
           return (
-            <button key={n} onClick={() => setSel(n)}
-              className={`flex flex-col items-center rounded-xl border px-2 py-2.5 transition ${n === sel ? 'border-lime/50 bg-lime/10' : done ? 'border-lime/20 bg-ink-700' : 'border-line bg-ink-700 hover:border-line-strong'}`}>
+            <motion.button key={n} onClick={() => setSel(n)} whileTap={{ scale: 0.95 }}
+              className={`flex flex-col items-center rounded-xl px-2 py-2.5 transition ${n === sel ? 'border border-lime/50 bg-lime/10' : done ? 'glass-chip border-lime/25' : 'glass-chip hover:border-white/20'}`}>
               <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-soft">Week</span>
               <span className={`text-lg font-bold ${isCur ? 'text-lime' : 'text-white'}`}>{n}</span>
               <span className={`text-[9px] ${dl ? 'text-amber-300' : 'text-muted-soft'}`}>{dl ? 'Deload' : p[0].split(' ')[0]}</span>
               {done && <Icons.Check size={12} className="mt-0.5 text-lime" strokeWidth={3} />}
-            </button>
+            </motion.button>
           )
         })}
       </div>
@@ -119,6 +122,6 @@ export default function Programme() {
         <Card className="p-5"><CardHeader title="Strength targets" subtitle="suggested" icon="Dumbbell" className="px-0 pt-0" /><ul className="mt-3 space-y-2 text-sm text-white">{g.st.map((x) => <li key={x} className="flex gap-2"><Icons.Dumbbell size={15} className="mt-0.5 shrink-0 text-lime" />{x}</li>)}</ul></Card>
         <Card className="p-5"><CardHeader title="Upcoming goals" icon="CalendarDays" className="px-0 pt-0" /><ul className="mt-3 space-y-2 text-sm text-white">{PROG.slice(cur, cur + 3).map((x, i) => <li key={i} className="flex gap-2"><Icons.CalendarDays size={15} className="mt-0.5 shrink-0 text-lime" />Week {cur + 1 + i}: {x[0] === 'Deload' ? 'Deload · ' : ''}{x[1]}</li>)}</ul></Card>
       </div>
-    </div>
+    </Stagger>
   )
 }

@@ -8,7 +8,8 @@
 // ============================================================================
 import { useCallback, useEffect, useState } from 'react'
 import { PageHead, LineChart, BarChart, Gauge, type LinePt } from '@/components/osui'
-import { PageSkeleton } from '@/components/ui'
+import { Stagger } from '@/components/motion'
+import { ProgressSkeleton } from '@/components/skeletons'
 import { Ic } from '@/components/IconSprite'
 import { toast } from '@/components/Toast'
 import { api } from '@/lib/api/client'
@@ -61,8 +62,13 @@ export default function Progress() {
   const load = useCallback(async () => {
     try {
       const [cat, boot] = await Promise.all([api.catalog(), api.bootstrap()])
+      // Catalog (built-in) metrics + the user's custom per-exercise metrics
+      // (boot.metrics = user_metric_defs) so auto-tracked exercises show here.
+      const catDefs = (cat.metrics ?? []) as MDef[]
+      const seen = new Set(catDefs.map((d) => d.id))
+      const customDefs = ((boot.metrics ?? []) as MDef[]).filter((d) => !seen.has(d.id))
       const bundle: PCache = {
-        defs: (cat.metrics ?? []) as MDef[],
+        defs: [...catDefs, ...customDefs],
         entries: (boot.metricEntries ?? []) as MEntry[],
         days: ((boot.plan ?? []) as any[]).map((d) => ({ key: d.key, isRest: d.isRest, sets: (d.sections ?? []).reduce((a: number, s: any) => a + (s.exercises ?? []).reduce((x: number, e: any) => x + (e.sets || 0), 0), 0) })),
         week: (() => { const wk = (boot.programme ?? []).find((w: any) => w.week === (boot.currentWeek ?? 1)); return wk ? { completedDays: wk.completedDays ?? {} } : { completedDays: {} } })(),
@@ -77,7 +83,7 @@ export default function Progress() {
 
   useEffect(() => { void load() }, [load])
 
-  if (loading) return <PageSkeleton chips={7} cards={2} />
+  if (loading) return <ProgressSkeleton />
 
   const def = (id: string) => defs.find((m) => m.id === id)
   const recs = (id: string) => entries.filter((e) => e.metricId === id).sort((a, b) => a.date.localeCompare(b.date))
@@ -125,7 +131,7 @@ export default function Progress() {
   const history = [...entries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
 
   return (
-    <div className="animate-fade-in">
+    <Stagger>
       <PageHead title="Progress Tracker" sub="Log records, watch the trend, track milestones. Workout PRs land here automatically." />
 
       <div className="pstrip">
@@ -172,6 +178,6 @@ export default function Progress() {
         <section className="card"><h3>Milestones<small>suggested targets</small></h3><ul className="msl">{MS.map(([label, id, target]) => { const cur = latest(id) ?? 0; const p = Math.min(100, Math.round((cur / target) * 100)); return <li key={label}><div><span>{label}</span><b>{p}%</b></div><div className="bar"><i style={{ width: `${p}%` }} /></div></li> })}</ul></section>
         <section className="card"><h3>Record history</h3><ul className="hl rh">{history.length ? history.map((r) => <li key={r.id}><span>{formatShortDate(r.date)}</span><b>{def(r.metricId)?.label ?? r.metricId}: {r.value} {def(r.metricId)?.unit}</b><button onClick={() => void del(r.id)} aria-label="Delete record"><Ic name="trash" /></button></li>) : <li className="empty">No records yet</li>}</ul></section>
       </div>
-    </div>
+    </Stagger>
   )
 }

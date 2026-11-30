@@ -73,5 +73,32 @@ export function exerciseMetric(e: { name: string; metric: Metric }): { id: strin
   if (has('pull-up') || has('pullup') || has('pull up') || has('chin')) return { id: 'm-pullups', kind: 'reps' }
   if (has('push-up') || has('pushup') || has('push up')) return { id: 'm-pushups', kind: 'reps' }
   if (has('squat')) return { id: 'm-squats', kind: 'reps' }
+  if (has('skip') || has('jump rope') || has('rope')) return { id: 'm-skip', kind: 'reps' }
   return null
+}
+
+export interface GenericMetric {
+  id: string
+  label: string
+  unit: string
+  category: 'strength' | 'static' | 'balance' | 'endurance' | 'body'
+  higherIsBetter: boolean
+  kind: 'reps' | 'sec'
+}
+
+/**
+ * A per-exercise progress metric for ANY exercise the user adds — so beating
+ * your best on a custom movement (or a run / skip count) is tracked and shows
+ * in the Progress tracker even when it isn't one of the built-in catalog
+ * metrics. The id is a stable slug of the name, so the same exercise always
+ * maps to the same metric across sessions.
+ */
+export function genericMetric(e: { name: string; metric: Metric }): GenericMetric {
+  const slug = e.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'exercise'
+  const id = `mx-${slug}`
+  const label = e.name.trim() || 'Exercise'
+  if (e.metric === 'hold') return { id, label, unit: 'sec', category: 'static', higherIsBetter: true, kind: 'sec' }
+  if (e.metric === 'duration') return { id, label, unit: 'sec', category: 'endurance', higherIsBetter: true, kind: 'sec' }
+  if (e.metric === 'distance') return { id, label, unit: 'km', category: 'endurance', higherIsBetter: true, kind: 'reps' }
+  return { id, label, unit: 'reps', category: 'strength', higherIsBetter: true, kind: 'reps' }
 }

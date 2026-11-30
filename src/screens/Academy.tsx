@@ -9,7 +9,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Input, Field, Badge, PageHeader, StatCard, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Input, Field, Badge, PageHeader, StatCard } from '@/components/ui'
+import { AcademySkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 const LV: Record<string, string> = {
@@ -54,7 +56,7 @@ export default function Academy() {
   }
   const mutate = (fn: (prev: Acad) => Acad) => setA((prev) => { if (!prev) return prev; const next = fn(prev); scheduleSave(next); cacheSet('academy', next); return next })
 
-  if (loading || !a) return <PageSkeleton chips={5} cards={4} columns={2} />
+  if (loading || !a) return <AcademySkeleton />
 
   const eqTotal = a.eq.reduce((t, r) => t + (r[3] ? r[1] * r[2] : 0), 0)
   const oneTime = eqTotal + a.setup
@@ -68,7 +70,7 @@ export default function Academy() {
   const msDone = a.ms.filter((m) => m[1]).length
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader
         title="Academy Planner"
         subtitle="Plan a future calisthenics academy — replace the placeholder numbers with real quotes."
@@ -156,6 +158,6 @@ export default function Academy() {
           })}
         </ul>
       </Card>
-    </div>
+    </Stagger>
   )
 }

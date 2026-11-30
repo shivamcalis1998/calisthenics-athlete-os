@@ -38,6 +38,29 @@ export async function POST(req: Request) {
   })
 }
 
+// Upsert a user-defined metric (so a custom exercise can be tracked). Keyed by
+// (user_id, id); re-sending the same id just refreshes the label/unit.
+export async function PUT(req: Request) {
+  return withUser(async ({ supabase, userId }) => {
+    const b = await readJson<{
+      def?: { id: string; label: string; unit?: string; category?: string; higherIsBetter?: boolean }
+    }>(req)
+    const d = b.def
+    if (!d?.id || !d.label) throw new Error('def.id and def.label are required.')
+    const row = {
+      user_id: userId,
+      id: d.id,
+      label: d.label,
+      unit: d.unit ?? '',
+      category: d.category ?? 'body',
+      higher_is_better: d.higherIsBetter ?? true,
+    }
+    const { error } = await supabase.from('user_metric_defs').upsert(row, { onConflict: 'user_id,id' })
+    if (error) throw new Error(error.message)
+    return json({ ok: true })
+  })
+}
+
 export async function DELETE(req: Request) {
   return withUser(async ({ supabase, userId }) => {
     const id = new URL(req.url).searchParams.get('id')

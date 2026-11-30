@@ -11,8 +11,10 @@ import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
 import {
   Card, CardHeader, Button, Input, Select, Field, Badge, Modal, EmptyState,
-  RingProgress, ProgressBar, PageHeader, PageSkeleton,
+  RingProgress, ProgressBar, PageHeader,
 } from '@/components/ui'
+import { Stagger } from '@/components/motion'
+import { NutritionSkeleton } from '@/components/skeletons'
 import { toast } from '@/components/Toast'
 import { todayISO } from '@/lib/utils'
 
@@ -55,7 +57,7 @@ export default function Nutrition() {
   const todayMeals = useMemo(() => meals.filter((m) => m.date === today), [meals, today])
   const tot = todayMeals.reduce((a, m) => ({ k: a.k + m.calories, p: a.p + m.proteinG, c: a.c + m.carbsG, f: a.f + m.fatG }), { k: 0, p: 0, c: 0, f: 0 })
 
-  if (loading || !targets) return <PageSkeleton chips={0} cards={3} columns={3} />
+  if (loading || !targets) return <NutritionSkeleton />
 
   const T = targets
   const pct = Math.min(100, Math.round((tot.k / (T.calories || 1)) * 100))
@@ -99,7 +101,7 @@ export default function Nutrition() {
   }
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="Nutrition" subtitle="Log meals, track macros and water." action={<Button variant="outline" size="sm" icon="Pencil" onClick={() => { setDraft(T); setEditOpen(true) }}>Edit targets</Button>} />
 
       {/* top row */}
@@ -199,6 +201,6 @@ export default function Nutrition() {
           <Field label="Fats (g)"><Input type="number" min={0} value={draft.fatG} onChange={(e) => setDraft({ ...draft, fatG: Number(e.target.value) || 0 })} /></Field>
         </div>
       </Modal>
-    </div>
+    </Stagger>
   )
 }

@@ -185,11 +185,42 @@ body {
 
 @layer components {
   .card {
-    @apply rounded-[14px] border border-line shadow-card;
-    background: linear-gradient(#151719, #101213);
+    @apply relative overflow-hidden rounded-[14px];
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 20%, rgba(255, 255, 255, 0) 44%),
+      linear-gradient(158deg, rgba(27, 29, 31, 0.72), rgba(16, 18, 19, 0.82));
+    box-shadow:
+      0 16px 40px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.015);
+    -webkit-backdrop-filter: blur(16px) saturate(155%);
+    backdrop-filter: blur(16px) saturate(155%);
   }
   .card-hover {
-    @apply transition-all duration-200 hover:border-line-strong;
+    @apply transition-all duration-200;
+  }
+  /* Reusable liquid-glass surfaces for chrome (bars, chips, panels). */
+  .glass {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015)),
+      rgba(16, 18, 20, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+  }
+  .glass-chip {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+  }
+  .card-hover:hover {
+    border-color: rgba(255, 255, 255, 0.17);
+    box-shadow:
+      0 20px 48px rgba(0, 0, 0, 0.5),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.02);
   }
   .stat-value {
     @apply font-mono font-bold tracking-tight;

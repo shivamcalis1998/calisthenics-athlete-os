@@ -8,7 +8,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Button, Badge, RingProgress, PageHeader, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Button, Badge, RingProgress, PageHeader } from '@/components/ui'
+import { RecoverySkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 import { todayISO } from '@/lib/utils'
 
@@ -67,7 +69,7 @@ export default function Recovery() {
     } catch { toast.error('Could not save') } finally { setSaving(false) }
   }
 
-  if (loading && !c0) return <PageSkeleton chips={0} cards={3} columns={3} />
+  if (loading && !c0) return <RecoverySkeleton />
 
   const sc = ({ Low: 3, Moderate: 2, High: 1 } as const)[rec.soreness]
   const score = (rec.sleep / 480) * 3 + (rec.energy / 10) * 2.5 + ((10 - rec.fatigue) / 10) * 2.5 + (sc / 3) * 2
@@ -75,7 +77,7 @@ export default function Recovery() {
   const status: [string, 'lime' | 'amber' | 'red', string] = pct >= 80 ? ['Good', 'lime', 'Ready for the planned session.'] : pct >= 60 ? ['Moderate', 'amber', 'Consider reducing volume or intensity.'] : ['Low', 'red', 'Prioritise rest, sleep and mobility today.']
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="Recovery" subtitle="Daily check-in — wellness tracking only, not medical advice."
         action={
           <div className="flex items-center gap-2">
@@ -154,6 +156,6 @@ export default function Recovery() {
           ) : <p className="mt-3 text-xs text-muted-soft">No check-ins logged yet.</p>}
         </Card>
       </div>
-    </div>
+    </Stagger>
   )
 }

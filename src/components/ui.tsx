@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { createPortal } from 'react-dom'
+import { motion } from 'framer-motion'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/components/icons'
 
@@ -401,13 +402,22 @@ export function Modal({
   const widths = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl' }
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto overscroll-contain p-4 sm:p-6">
-      <div className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose} />
-      <div
+      <motion.div
+        className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+        onClick={onClose}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.2 }}
+      />
+      <motion.div
         role="dialog"
         aria-modal="true"
         style={{ maxHeight: '90dvh' }}
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 380, damping: 30 }}
         className={cn(
-          'relative z-10 my-auto flex w-full flex-col overflow-hidden rounded-2xl border border-line bg-ink-700 shadow-card animate-fade-in',
+          'relative z-10 my-auto flex w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-700/85 shadow-card backdrop-blur-2xl',
           widths[size],
         )}
       >
@@ -419,7 +429,7 @@ export function Modal({
         </div>
         <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex shrink-0 justify-end gap-2 border-t border-line px-5 py-4">{footer}</div>}
-      </div>
+      </motion.div>
     </div>,
     document.body,
   )

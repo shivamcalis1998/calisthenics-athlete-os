@@ -9,7 +9,9 @@ import { Link } from '@/components/router'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Visual } from '@/components/Pose'
-import { Card, RingProgress, ProgressBar, PageHeader, PageSkeleton } from '@/components/ui'
+import { Card, RingProgress, ProgressBar, PageHeader } from '@/components/ui'
+import { SkillsSkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 
 interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; hist: { d: string; t: string }[] }
 
@@ -23,10 +25,10 @@ export default function SkillsLab() {
   }, [])
   useEffect(() => { void load() }, [load])
 
-  if (loading && skills.length === 0) return <PageSkeleton chips={0} cards={6} columns={3} />
+  if (loading && skills.length === 0) return <SkillsSkeleton />
 
   return (
-    <div className="animate-fade-in">
+    <Stagger>
       <PageHeader title="Skills Lab" subtitle="Eight skills, one progression ladder each — open a skill for its full page." />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {skills.map((s) => {
@@ -52,7 +54,7 @@ export default function SkillsLab() {
           )
         })}
       </div>
-    </div>
+    </Stagger>
   )
 }
 

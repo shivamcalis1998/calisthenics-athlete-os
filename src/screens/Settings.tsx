@@ -8,6 +8,7 @@ import { api } from '@/lib/api/client'
 import { cacheClear } from '@/lib/cache'
 import { Icons } from '@/components/icons'
 import { Card, Button, Input, Field, Badge, PageHeader, Modal } from '@/components/ui'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 import { downloadFile, todayISO } from '@/lib/utils'
 
@@ -54,7 +55,7 @@ export default function Settings() {
   }
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="Settings" subtitle="Your account, profile and data." />
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -151,6 +152,6 @@ export default function Settings() {
           <span className="font-semibold text-red-300">This action cannot be undone.</span>
         </p>
       </Modal>
-    </div>
+    </Stagger>
   )
 }

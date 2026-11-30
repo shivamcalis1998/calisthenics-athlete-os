@@ -11,7 +11,7 @@ import { useEffect, useReducer, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icons } from '@/components/icons'
 import { api } from '@/lib/api/client'
-import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, type PlanDay, type FlatExercise } from '@/lib/plan'
+import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, genericMetric, type PlanDay, type FlatExercise } from '@/lib/plan'
 
 const fmt = (s: number) => {
   s = Math.max(0, Math.round(s))
@@ -208,22 +208,41 @@ export default function WorkoutMode({
   }
   closeRef.current = handleClose
 
+  // Record a personal best for EVERY exercise logged this session. Built-in
+  // movements (push-ups, pull-ups, holds…) map to catalog metrics so the
+  // Dashboard tiles update; anything else gets its own auto-created metric so a
+  // new best still shows up in the Progress tracker. A best is only saved when
+  // it beats your previous best for that exercise.
   async function recordPRs(): Promise<string[]> {
     const prs: string[] = []
     try {
-      const m = await api.getMetrics() // { entries: [{metricId, value, date}] } sorted by date asc
-      const latest: Record<string, number> = {}
-      for (const en of m.entries as { metricId: string; value: number }[]) latest[en.metricId] = en.value
+      const m = await api.getMetrics() // { entries: [{metricId, value, date}] }
+      const best: Record<string, number> = {}
+      for (const en of m.entries as { metricId: string; value: number }[]) {
+        best[en.metricId] = Math.max(best[en.metricId] ?? -Infinity, en.value)
+      }
       for (const e of list) {
-        const map = exerciseMetric(e)
-        if (!map) continue
         const recs = W.current.records[e.id] ?? []
-        const best = recs.reduce((mx, r) => Math.max(mx, map.kind === 'reps' ? (r.reps || 0) : (r.holdSeconds || 0)), 0)
-        if (best <= 0) continue
-        const cur = latest[map.id]
-        if (cur === undefined || best > cur) {
-          await api.addMetricEntry({ metricId: map.id, date: todayIso(), value: best })
-          prs.push(`${e.name}: ${best}${map.kind === 'sec' ? 's' : ' reps'}`)
+        if (recs.length === 0) continue // not performed this session
+        const mapped = exerciseMetric(e)
+        const gen = mapped ? null : genericMetric(e)
+        const id = mapped ? mapped.id : gen!.id
+        const kind = mapped ? mapped.kind : gen!.kind
+        const unit = mapped ? (mapped.kind === 'sec' ? 's' : ' reps') : (gen!.unit ? ` ${gen!.unit}` : '')
+        const mine = recs.reduce((mx, r) => Math.max(mx, kind === 'reps' ? (r.reps || 0) : (r.holdSeconds || 0)), 0)
+        if (mine <= 0) continue
+        const prev = best[id]
+        if (prev === undefined || mine > prev) {
+          // Make sure a definition exists for custom exercises so the Progress
+          // tracker can label the metric (built-in ones already have one).
+          if (gen) {
+            try {
+              await api.ensureMetricDef({ id: gen.id, label: gen.label, unit: gen.unit, category: gen.category, higherIsBetter: gen.higherIsBetter })
+            } catch { /* non-fatal — entry still saves */ }
+          }
+          await api.addMetricEntry({ metricId: id, date: todayIso(), value: mine })
+          best[id] = mine
+          prs.push(`${e.name}: ${mine}${unit}`)
         }
       }
     } catch { /* non-fatal */ }
@@ -326,7 +345,7 @@ export default function WorkoutMode({
     <Shell>
       <div className="flex h-full min-h-0 flex-col">
         {/* Top bar */}
-        <header className="flex shrink-0 items-center gap-3 border-b border-line/60 px-4 py-3 sm:px-6">
+        <header className="flex shrink-0 items-center gap-3 border-b border-white/10 bg-white/5 px-4 py-3 backdrop-blur-xl sm:px-6">
           <button onClick={handleClose} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-ink-700 text-muted hover:text-white"><Icons.X size={18} /></button>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[11px] font-semibold uppercase tracking-widest text-lime">{day.label} · {day.title}</div>
@@ -343,7 +362,7 @@ export default function WorkoutMode({
           {/* Main */}
           <main className="flex min-h-0 min-w-0 flex-1 flex-col items-center overflow-hidden px-4 py-4 sm:px-8">
             <div className="flex h-full w-full max-w-md flex-col items-center">
-              <div className="relative w-full min-h-0 flex-1 overflow-hidden rounded-2xl border border-line bg-gradient-to-b from-ink-600 to-ink-800">
+              <div className="relative w-full min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl">
                 {cur.imageUrl
                   // eslint-disable-next-line @next/next/no-img-element
                   ? <img src={cur.imageUrl} alt={cur.name} className="h-full w-full object-contain" />
@@ -415,7 +434,7 @@ export default function WorkoutMode({
           </main>
 
           {/* Aside (desktop) */}
-          <aside className="hidden w-[320px] shrink-0 flex-col border-l border-line/60 lg:flex">
+          <aside className="hidden w-[320px] shrink-0 flex-col border-l border-white/10 bg-white/[0.03] backdrop-blur-xl lg:flex">
             <div className="flex items-center justify-between px-4 py-3"><h4 className="text-sm font-semibold text-white">Exercises</h4><span className="text-xs font-semibold text-lime">{donePct}% done</span></div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3">{stepList}</div>
             <div className="border-t border-line/60 p-3"><button onClick={() => void finish()} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 text-sm font-bold text-ink-900 shadow-go hover:brightness-105">Finish workout <Icons.Flag size={15} /></button></div>

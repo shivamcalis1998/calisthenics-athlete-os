@@ -6,11 +6,14 @@
 // exercises. Completion ticks persist to /api/day-completions.
 // ============================================================================
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { motion } from 'framer-motion'
 import { useSearchParams } from 'next/navigation'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, EmptyState, RingProgress, Badge, PageSkeleton } from '@/components/ui'
+import { Card, EmptyState, RingProgress, Badge } from '@/components/ui'
+import { TodaySkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import WorkoutMode from '@/components/WorkoutMode'
 import { DAY_ORDER, dayCount, flattenExercises, targetLabel, type PlanDay } from '@/lib/plan'
 
@@ -65,7 +68,7 @@ export default function TodayWorkout() {
     if (qp && DAY_ORDER.includes(qp)) setSel(qp)
   }, [params])
 
-  if (loading) return <PageSkeleton chips={7} cards={3} columns={2} />
+  if (loading) return <TodaySkeleton />
   if (error) {
     return <div className="animate-fade-in"><div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div></div>
   }
@@ -95,7 +98,7 @@ export default function TodayWorkout() {
   }
 
   return (
-    <div className="animate-fade-in pb-20">
+    <Stagger className="pb-20">
       {/* header */}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -115,12 +118,12 @@ export default function TodayWorkout() {
           const on = d.key === sel
           const isTod = d.key === tKey
           return (
-            <button key={d.key} onClick={() => setSel(d.key)}
-              className={`flex shrink-0 flex-col items-center rounded-xl border px-3.5 py-2 transition ${
-                on ? 'border-lime/40 bg-lime/15 text-lime' : isTod ? 'border-lime/20 bg-ink-700 text-white' : 'border-line bg-ink-700 text-muted hover:text-white'}`}>
+            <motion.button key={d.key} onClick={() => setSel(d.key)} whileTap={{ scale: 0.94 }}
+              className={`flex shrink-0 flex-col items-center rounded-xl px-3.5 py-2 transition ${
+                on ? 'border border-lime/40 bg-lime/15 text-lime' : isTod ? 'glass-chip border-lime/25 text-white' : 'glass-chip text-muted hover:text-white'}`}>
               <b className="text-base font-bold leading-none">{WD[d.key].dnum}</b>
               <span className="mt-1 text-[11px]">{SHORT[d.key]}</span>
-            </button>
+            </motion.button>
           )
         })}
       </div>
@@ -143,7 +146,7 @@ export default function TodayWorkout() {
       {dd.sections.length === 0 ? (
         <Card className="p-8"><EmptyState icon="Layers" title={dd.isRest ? 'Rest day' : 'No exercises yet'} description={dd.isRest ? 'Prioritise sleep, mobility and nutrition.' : 'Add exercises to this day in the Plan Builder.'} /></Card>
       ) : (
-        <div className="grid gap-3.5 lg:grid-cols-2">
+        <Stagger className="grid gap-3.5 lg:grid-cols-2">
           {dd.sections.map((s) => (
             <Card key={s.id} className="overflow-hidden">
               <div className="flex items-center gap-2 border-b border-line px-4 py-3">
@@ -177,7 +180,7 @@ export default function TodayWorkout() {
               </ul>
             </Card>
           ))}
-        </div>
+        </Stagger>
       )}
 
       {wm.open && (
@@ -190,6 +193,6 @@ export default function TodayWorkout() {
           onClose={() => setWm({ open: false })}
         />
       )}
-    </div>
+    </Stagger>
   )
 }

@@ -8,8 +8,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { LineChart, BarChart } from '@/components/osui'
+import { Stagger } from '@/components/motion'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Button, Input, Select, Field, PageHeader, PageSkeleton, StatCard, EmptyState, ProgressBar } from '@/components/ui'
+import { Card, CardHeader, Button, Input, Select, Field, PageHeader, StatCard, EmptyState, ProgressBar } from '@/components/ui'
+import { CardioSkeleton } from '@/components/skeletons'
 import { toast } from '@/components/Toast'
 import { todayISO } from '@/lib/utils'
 
@@ -36,7 +38,7 @@ export default function Cardio() {
   }, [])
   useEffect(() => { void load() }, [load])
 
-  if (loading && !c0) return <PageSkeleton chips={5} cards={4} columns={2} />
+  if (loading && !c0) return <CardioSkeleton />
 
   const wk = runs.reduce((a, r) => a + r.distanceKm, 0)
   const totalMin = runs.reduce((a, r) => a + r.durationMin, 0)
@@ -86,7 +88,7 @@ export default function Cardio() {
   ]
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="Cardio & Endurance" subtitle="Running, skipping and weekly endurance." />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -137,6 +139,6 @@ export default function Cardio() {
           ) : <p className="mt-4 text-xs text-muted-soft">No sessions logged yet.</p>}
         </Card>
       </div>
-    </div>
+    </Stagger>
   )
 }

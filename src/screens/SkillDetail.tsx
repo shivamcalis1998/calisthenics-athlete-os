@@ -11,7 +11,9 @@ import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Visual } from '@/components/Pose'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Button, Input, Textarea, Badge, RingProgress, EmptyState, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Button, Input, Textarea, Badge, RingProgress, EmptyState } from '@/components/ui'
+import { SkillDetailSkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 
 interface SkillHist { d: string; t: string }
@@ -40,7 +42,7 @@ export default function SkillDetail() {
   })
   const update = (patch: Partial<Skill>) => apply((s) => ({ ...s, ...patch }))
 
-  if (loading && skills.length === 0) return <PageSkeleton chips={0} cards={3} columns={2} />
+  if (loading && skills.length === 0) return <SkillDetailSkeleton />
 
   const skill = skills.find((s) => s.id === id)
   if (!skill) {
@@ -54,7 +56,7 @@ export default function SkillDetail() {
   }
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <Link to="/skills" className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-white"><Icons.ChevronLeft size={16} /> Skills Lab</Link>
       <div className="mb-5">
         <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
@@ -144,6 +146,6 @@ export default function SkillDetail() {
           ) : <p className="mt-3 text-xs text-muted-soft">No history yet. Add a note after a session.</p>}
         </Card>
       </div>
-    </div>
+    </Stagger>
   )
 }

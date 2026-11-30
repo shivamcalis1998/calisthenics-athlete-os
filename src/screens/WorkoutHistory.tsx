@@ -5,7 +5,9 @@ import { useNavigate } from '@/components/router'
 import { Icons } from '@/components/icons'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
-import { Card, Button, Badge, PageHeader, EmptyState, Modal, PageSkeleton } from '@/components/ui'
+import { Card, Button, Badge, PageHeader, EmptyState, Modal } from '@/components/ui'
+import { HistorySkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 import { formatDate, formatDuration } from '@/lib/utils'
 import type { WorkoutLog } from '@/store/types'
@@ -28,10 +30,10 @@ export default function WorkoutHistory() {
     api.deleteSession(id).catch(() => { setLogs(prev); toast.error('Delete failed') })
   }
 
-  if (loading && logs.length === 0) return <PageSkeleton chips={0} cards={5} columns={1} />
+  if (loading && logs.length === 0) return <HistorySkeleton />
 
   return (
-    <div className="animate-fade-in">
+    <Stagger>
       <PageHeader
         title="Workout History"
         subtitle={`${logs.length} session${logs.length === 1 ? '' : 's'} logged`}
@@ -114,7 +116,7 @@ export default function WorkoutHistory() {
           {detail.notes && <p className="mt-4 rounded-xl bg-ink-800/60 p-3 text-xs italic text-muted">“{detail.notes}”</p>}
         </Modal>
       )}
-    </div>
+    </Stagger>
   )
 }
 

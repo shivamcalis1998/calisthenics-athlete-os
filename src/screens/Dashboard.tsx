@@ -6,7 +6,10 @@ import { Icons } from '@/components/icons'
 import { useAuth } from '@/store/useAuth'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
-import { Card, EmptyState, PageSkeleton } from '@/components/ui'
+import { motion } from 'framer-motion'
+import { Card, EmptyState } from '@/components/ui'
+import { DashboardSkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import {
   computeStreak,
   getDayPlan,
@@ -189,10 +192,10 @@ export default function Dashboard() {
 
   const hour = new Date().getHours()
 
-  if (loading) return <PageSkeleton chips={8} cards={6} columns={3} />
+  if (loading) return <DashboardSkeleton />
 
   return (
-    <div className="space-y-5 animate-fade-in">
+    <Stagger className="space-y-5">
       {/* ===================== HERO ===================== */}
       <section className="relative isolate min-h-[230px]">
         <div
@@ -243,24 +246,31 @@ export default function Dashboard() {
       </section>
 
       {/* ===================== STAT TILES ===================== */}
-      <section className="relative z-[2] grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
+      <motion.section
+        className="relative z-[2] grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8"
+        initial="hidden"
+        animate="show"
+        variants={{ hidden: {}, show: { transition: { staggerChildren: 0.05, delayChildren: 0.05 } } }}
+      >
         {statTiles.map((s) => {
           const Icon = Icons[s.icon] as React.ElementType
           return (
-            <div
+            <motion.div
               key={s.label}
-              className="rounded-xl border border-line bg-gradient-to-b from-[#171A1B] to-[#101213] p-4 transition hover:-translate-y-0.5 hover:border-lime/30"
+              variants={{ hidden: { opacity: 0, y: 12, scale: 0.96 }, show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } } }}
+              whileHover={{ y: -2 }}
+              className="rounded-xl border border-line bg-gradient-to-b from-[#171A1B] to-[#101213] p-4 transition-colors hover:border-lime/30"
             >
               <Icon size={25} className="text-lime" strokeWidth={2} />
               <div className="mt-3 whitespace-nowrap text-xl font-bold tracking-tight">{s.value}</div>
               <div className="mt-0.5 text-[13px] text-[#BFC3C5]">{s.label}</div>
-            </div>
+            </motion.div>
           )
         })}
-      </section>
+      </motion.section>
 
       {/* ===================== ROW 2 ===================== */}
-      <section className="grid gap-3.5 lg:grid-cols-[1.4fr_1fr_1.4fr]">
+      <Stagger className="grid gap-3.5 lg:grid-cols-[1.4fr_1fr_1.4fr]">
         {/* Today's workout */}
         <Card className="relative overflow-hidden p-5">
           {!today?.isRest && (
@@ -359,10 +369,10 @@ export default function Dashboard() {
             )}
           </div>
         </Card>
-      </section>
+      </Stagger>
 
       {/* ===================== ROW 3 ===================== */}
-      <section className="grid gap-3.5 lg:grid-cols-[1.3fr_1fr_1fr]">
+      <Stagger className="grid gap-3.5 lg:grid-cols-[1.3fr_1fr_1fr]">
         {/* Skill development */}
         <Card className="p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
@@ -428,10 +438,10 @@ export default function Dashboard() {
             </div>
           </div>
         </Card>
-      </section>
+      </Stagger>
 
       {/* ===================== ROW 4 ===================== */}
-      <section className="grid gap-3 lg:grid-cols-3">
+      <Stagger className="grid gap-3 lg:grid-cols-3">
         {/* 12-week programme */}
         <Card className="p-4">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
@@ -496,8 +506,8 @@ export default function Dashboard() {
             ))}
           </div>
         </Card>
-      </section>
-    </div>
+      </Stagger>
+    </Stagger>
   )
 }
 

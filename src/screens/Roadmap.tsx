@@ -8,7 +8,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Badge, PageHeader, PageSkeleton } from '@/components/ui'
+import { Card, CardHeader, Badge, PageHeader } from '@/components/ui'
+import { RoadmapSkeleton } from '@/components/skeletons'
+import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 
 const ROADMAP = [
@@ -39,7 +41,7 @@ export default function Roadmap() {
   }, [])
   useEffect(() => { void load() }, [load])
 
-  if (loading && !c0) return <PageSkeleton chips={7} cards={2} columns={2} />
+  if (loading && !c0) return <RoadmapSkeleton />
 
   const select = (i: number) => { setSel(i); cacheSet('roadmap', { sel: i, milestones }); void api.saveRoadmap(undefined, i) }
   const toggleMs = (id: string) => {
@@ -52,7 +54,7 @@ export default function Roadmap() {
   const msDone = milestones.filter((m) => m.achieved).length
 
   return (
-    <div className="animate-fade-in pb-16">
+    <Stagger className="pb-16">
       <PageHeader title="Long-Term Roadmap" subtitle="From foundation to opening your own academy — tap a stage." />
 
       {/* timeline */}
@@ -108,6 +110,6 @@ export default function Roadmap() {
           </ul>
         </Card>
       </div>
-    </div>
+    </Stagger>
   )
 }

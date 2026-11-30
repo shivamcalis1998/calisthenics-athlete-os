@@ -77,6 +77,8 @@ export const api = {
   getSkills: () => get<any>('/api/skills'),
   saveSkills: (skills: unknown) => put('/api/skills', { skills }),
   getMetrics: () => get<any>('/api/metrics'),
+  ensureMetricDef: (def: { id: string; label: string; unit?: string; category?: string; higherIsBetter?: boolean }) =>
+    put('/api/metrics', { def }),
   addMetricEntry: (entry: unknown) => post<{ id: string }>('/api/metrics', entry),
   deleteMetricEntry: (id: string) => del(`/api/metrics?id=${encodeURIComponent(id)}`),
 
