@@ -2,28 +2,34 @@
 
 // ============================================================================
 // Skill Detail — backend-driven (/api/skills), cached, autosaves. Edit the
-// current rung, personal record, progress %, notes and training history.
+// progression ladder (add / rename / reorder / delete rungs), the current rung,
+// record, progress %, notes, visual and history — or delete the skill.
 // Saving replaces the whole skills array (how /api/skills PUT works).
 // ============================================================================
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useParams } from '@/components/router'
+import { Link, useParams, useNavigate } from '@/components/router'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Visual } from '@/components/Pose'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Button, Input, Textarea, Badge, RingProgress, EmptyState } from '@/components/ui'
+import { Card, CardHeader, Button, Input, Textarea, Select, Badge, RingProgress, EmptyState } from '@/components/ui'
 import { SkillDetailSkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
+import { VIS_OPTIONS } from '@/data/skillLibrary'
+import { flattenExercises, targetLabel, orderDays, dayOrderIndex, type PlanDay } from '@/lib/plan'
 
 interface SkillHist { d: string; t: string }
 interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; hist: SkillHist[] }
 
 export default function SkillDetail() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const [skills, setSkills] = useState<Skill[]>(() => cacheGet<Skill[]>('skills') ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('skills'))
   const [histText, setHistText] = useState('')
+  const [editLadder, setEditLadder] = useState(false)
+  const [planDays, setPlanDays] = useState<PlanDay[]>(() => cacheGet<PlanDay[]>('plan-days') ?? [])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
@@ -31,11 +37,16 @@ export default function SkillDetail() {
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    api.getPlan().then((r) => { const p = (r.plan ?? []) as PlanDay[]; setPlanDays(p); cacheSet('plan-days', p) }).catch(() => { /* non-blocking */ })
+  }, [])
 
   const scheduleSave = (arr: Skill[]) => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => { api.saveSkills(arr).catch(() => toast.error('Could not save')) }, 700)
   }
+  const saveNow = (arr: Skill[]) => { if (timer.current) clearTimeout(timer.current); return api.saveSkills(arr) }
+
   const apply = (fn: (s: Skill) => Skill) => setSkills((prev) => {
     const next = prev.map((s) => (s.id === id ? fn(s) : s))
     cacheSet('skills', next); scheduleSave(next); return next
@@ -55,12 +66,42 @@ export default function SkillDetail() {
     setHistText(''); toast.success('Added to history')
   }
 
+  // --- ladder editing -------------------------------------------------------
+  const setStep = (i: number, label: string) => apply((s) => { const steps = [...s.steps]; steps[i] = label; return { ...s, steps } })
+  const addStep = () => apply((s) => ({ ...s, steps: [...s.steps, `Step ${s.steps.length + 1}`] }))
+  const removeStep = (i: number) => apply((s) => {
+    if (s.steps.length <= 1) { toast.error('Keep at least one step'); return s }
+    const steps = s.steps.filter((_, j) => j !== i)
+    const curStep = s.cur > i ? s.cur - 1 : Math.min(s.cur, steps.length - 1)
+    return { ...s, steps, cur: curStep }
+  })
+  const moveStep = (i: number, dir: -1 | 1) => apply((s) => {
+    const j = i + dir; if (j < 0 || j >= s.steps.length) return s
+    const steps = [...s.steps];[steps[i], steps[j]] = [steps[j], steps[i]]
+    let c = s.cur; if (c === i) c = j; else if (c === j) c = i
+    return { ...s, steps, cur: c }
+  })
+
+  const deleteSkill = () => {
+    if (!confirm(`Delete “${skill.name}” and its progress? This can't be undone.`)) return
+    const next = skills.filter((s) => s.id !== id)
+    setSkills(next); cacheSet('skills', next)
+    saveNow(next).then(() => { toast.success('Skill deleted'); navigate('/skills') }).catch(() => toast.error('Could not delete'))
+  }
+
+  // Coordination: every weekly-plan exercise tagged with this skill.
+  const linked = orderDays(planDays)
+    .flatMap((d) => flattenExercises(d).filter((e) => e.skillTag === id).map((e) => ({ day: `Day ${dayOrderIndex(d.key)}`, ex: e })))
+
   return (
     <Stagger className="pb-16">
       <Link to="/skills" className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-white"><Icons.ChevronLeft size={16} /> Skills Lab</Link>
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
-        <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? '—'} · {skill.pct}% progress</p>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
+          <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? '—'} · {skill.pct}% progress</p>
+        </div>
+        <Button variant="danger" size="sm" icon="Trash2" onClick={deleteSkill}>Delete</Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -77,25 +118,49 @@ export default function SkillDetail() {
               <RingProgress value={skill.pct} size={78} stroke={8} label={`${skill.pct}%`} />
             </div>
           </div>
+          {/* Name + visual editor */}
+          <div className="grid gap-3 p-4 sm:grid-cols-2">
+            <label className="block"><span className="label mb-1.5 block">Skill name</span>
+              <Input className="h-11" value={skill.name} onChange={(e) => update({ name: e.target.value })} /></label>
+            <label className="block"><span className="label mb-1.5 block">Illustration</span>
+              <Select className="h-11" value={skill.vis ?? ''} onChange={(e) => update({ vis: e.target.value })}>
+                {VIS_OPTIONS.some((o) => o.value === (skill.vis ?? '')) ? null : <option value={skill.vis ?? ''}>Current</option>}
+                {VIS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </Select></label>
+          </div>
         </Card>
 
         {/* Progression ladder */}
         <Card className="p-5">
-          <CardHeader title="Progression ladder" subtitle="Tap a step to set your current level" icon="ListOrdered" className="px-0 pt-0" />
+          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, reorder or remove rungs' : 'Tap a step to set your current level'} icon="ListOrdered" className="px-0 pt-0"
+            action={<Button variant={editLadder ? 'primary' : 'ghost'} size="sm" icon={editLadder ? 'Check' : 'Pencil'} onClick={() => setEditLadder((v) => !v)}>{editLadder ? 'Done' : 'Edit'}</Button>} />
           <ol className="mt-4 space-y-1.5">
             {skill.steps.map((st, i) => (
-              <li key={st}>
-                <button onClick={() => update({ cur: i })}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line hover:border-line-strong hover:bg-ink-600'}`}>
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < cur ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
-                    {i < cur ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
-                  </span>
-                  <span className="flex-1 text-sm font-medium text-white">{st}</span>
-                  {i === cur ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
-                </button>
+              <li key={i}>
+                {editLadder ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-line px-2 py-1.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-500 text-[11px] font-bold text-muted-soft">{i + 1}</span>
+                    <Input className="h-9 flex-1" value={st} onChange={(e) => setStep(i, e.target.value)} />
+                    <div className="flex shrink-0 items-center">
+                      <button onClick={() => moveStep(i, -1)} disabled={i === 0} className="rounded-md p-1.5 text-muted hover:bg-ink-600 hover:text-white disabled:opacity-30" aria-label="Move up"><Icons.ChevronUp size={15} /></button>
+                      <button onClick={() => moveStep(i, 1)} disabled={i === skill.steps.length - 1} className="rounded-md p-1.5 text-muted hover:bg-ink-600 hover:text-white disabled:opacity-30" aria-label="Move down"><Icons.ChevronDown size={15} /></button>
+                      <button onClick={() => removeStep(i)} className="rounded-md p-1.5 text-red-300/80 hover:bg-red-500/15 hover:text-red-300" aria-label="Remove"><Icons.Trash2 size={15} /></button>
+                    </div>
+                  </div>
+                ) : (
+                  <button onClick={() => update({ cur: i })}
+                    className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line hover:border-line-strong hover:bg-ink-600'}`}>
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < cur ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
+                      {i < cur ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
+                    </span>
+                    <span className="flex-1 text-sm font-medium text-white">{st}</span>
+                    {i === cur ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
+                  </button>
+                )}
               </li>
             ))}
           </ol>
+          {editLadder && <Button variant="secondary" size="sm" icon="Plus" className="mt-3" onClick={addStep}>Add step</Button>}
         </Card>
 
         {/* Stats */}
@@ -146,6 +211,34 @@ export default function SkillDetail() {
           ) : <p className="mt-3 text-xs text-muted-soft">No history yet. Add a note after a session.</p>}
         </Card>
       </div>
+
+      {/* Coordination — how this skill is trained in the weekly plan */}
+      <Card className="mt-4 p-5">
+        <CardHeader
+          title="In your training plan"
+          subtitle={linked.length ? `Trained ${linked.length}× a week — these plan exercises build ${skill.name}` : undefined}
+          icon="CalendarRange" className="px-0 pt-0"
+          action={<Link to="/plan" className="inline-flex items-center gap-1 text-xs font-semibold text-lime hover:underline">Edit plan <Icons.ChevronRight size={13} /></Link>}
+        />
+        {linked.length ? (
+          <ul className="mt-4 divide-y divide-line">
+            {linked.map((l, i) => (
+              <li key={i} className="flex items-center gap-3 py-2.5">
+                <span className="w-16 shrink-0"><Badge tone="muted">{l.day}</Badge></span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-white">{l.ex.name}</p>
+                  <p className="truncate text-[11px] text-muted-soft">{l.ex.sectionName} · {l.ex.sets} × {targetLabel(l.ex)}{l.ex.notes ? ` · ${l.ex.notes}` : ''}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="mt-4 rounded-xl border border-dashed border-line-strong bg-ink-700/40 p-4 text-center">
+            <p className="text-sm text-muted">No plan exercises are linked to this skill yet.</p>
+            <p className="mt-1 text-[12px] text-muted-soft">Open the <Link to="/plan" className="font-semibold text-lime hover:underline">Training Plan</Link>, add or edit an exercise, and set <span className="text-white">Develops skill → {skill.name}</span>.</p>
+          </div>
+        )}
+      </Card>
     </Stagger>
   )
 }

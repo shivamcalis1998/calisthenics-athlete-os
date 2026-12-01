@@ -15,6 +15,8 @@ import {
 } from '@/components/ui'
 import { Stagger } from '@/components/motion'
 import { PlanSkeleton } from '@/components/skeletons'
+import { SKILL_LIBRARY } from '@/data/skillLibrary'
+import { orderDays } from '@/lib/plan'
 
 type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
@@ -72,7 +74,6 @@ const SECTION_SUGGESTIONS = [
   'Accessory', 'Finisher', 'Cool-down', 'Stretching',
 ]
 
-const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 const uid = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)
 
@@ -80,7 +81,7 @@ const blankExercise = (): Exercise => ({ id: uid(), name: '', metric: 'reps', se
 
 export default function PlanBuilder() {
   const [plan, setPlan] = useState<Day[]>(() => cacheGet<Day[]>('plan') ?? [])
-  const [active, setActive] = useState<string>('monday')
+  const [active, setActive] = useState<string>('')
   const [loading, setLoading] = useState(() => !cacheHas('plan'))
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -127,7 +128,7 @@ export default function PlanBuilder() {
       }))
       setPlan(days)
       cacheSet('plan', days)
-      setActive((cur) => (days.some((d) => d.key === cur) ? cur : days[0]?.key ?? 'monday'))
+      setActive((cur) => (days.some((d) => d.key === cur) ? cur : orderDays(days)[0]?.key ?? ''))
       setDirty(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load plan.')
@@ -237,7 +238,7 @@ export default function PlanBuilder() {
 
       {/* Day tabs */}
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
-        {[...plan].sort((a, b) => DAY_ORDER.indexOf(a.key) - DAY_ORDER.indexOf(b.key)).map((d) => (
+        {orderDays(plan).map((d) => (
           <button
             key={d.key}
             onClick={() => setActive(d.key)}
@@ -324,7 +325,7 @@ export default function PlanBuilder() {
                         <span>{ex.sets} × {ex.metric === 'reps' || ex.metric === 'distance' ? (ex.reps || '—') : (ex.holdSeconds || '—')}</span>
                         <span className="text-muted-soft">•</span>
                         <Icons.Clock size={11} /> {ex.restSeconds}s
-                        {ex.skillTag && <Badge tone="lime" className="ml-1">{ex.skillTag}</Badge>}
+                        {ex.skillTag && <Badge tone="lime" className="ml-1">{SKILL_LIBRARY.find((s) => s.id === ex.skillTag)?.name ?? ex.skillTag}</Badge>}
                       </div>
                     </div>
                     <button title="Move up" disabled={ei === 0} onClick={() => moveExercise(day.key, s.id, ex.id, -1)} className="rounded p-1 text-muted hover:text-white disabled:opacity-25"><Icons.ChevronUp size={15} /></button>
@@ -530,11 +531,20 @@ function ExerciseEditor({
           </Field>
         </div>
 
-        <Field label="Section">
-          <Select value={targetSection} onChange={(e) => setTargetSection(e.target.value)}>
-            {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
-        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Section">
+            <Select value={targetSection} onChange={(e) => setTargetSection(e.target.value)}>
+              {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Develops skill" hint="Links this exercise to a Skills Lab skill">
+            <Select value={draft.skillTag ?? ''} onChange={(e) => set({ skillTag: e.target.value || undefined })}>
+              <option value="">None</option>
+              {draft.skillTag && !SKILL_LIBRARY.some((s) => s.id === draft.skillTag) && <option value={draft.skillTag}>{draft.skillTag}</option>}
+              {SKILL_LIBRARY.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          </Field>
+        </div>
 
         <Field label="Notes" hint="Optional cue or instruction">
           <Textarea value={draft.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} placeholder="Keep hips level, protract…" />

@@ -5,7 +5,7 @@
 // sections → exercises, with images) and launches the trainer with the SAME
 // exercises. Completion ticks persist to /api/day-completions.
 // ============================================================================
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useSearchParams } from 'next/navigation'
 import { api } from '@/lib/api/client'
@@ -15,28 +15,15 @@ import { Card, EmptyState, RingProgress, Badge } from '@/components/ui'
 import { TodaySkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import WorkoutMode from '@/components/WorkoutMode'
-import { DAY_ORDER, dayCount, flattenExercises, targetLabel, type PlanDay } from '@/lib/plan'
+import { dayCount, flattenExercises, targetLabel, orderDays, dayOrderIndex, cycleTodayKey, cycleShortLabel, type PlanDay } from '@/lib/plan'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const SHORT: Record<string, string> = { monday: 'Mon', tuesday: 'Tue', wednesday: 'Wed', thursday: 'Thu', friday: 'Fri', saturday: 'Sat', sunday: 'Sun' }
-
-function weekDates() {
-  const now = new Date(), dow = (now.getDay() + 6) % 7
-  const monday = new Date(now); monday.setDate(now.getDate() - dow); monday.setHours(0, 0, 0, 0)
-  const map: Record<string, { iso: string; dnum: number; dateStr: string }> = {}
-  DAY_ORDER.forEach((k, i) => {
-    const d = new Date(monday); d.setDate(monday.getDate() + i)
-    map[k] = { iso: d.toISOString().slice(0, 10), dnum: d.getDate(), dateStr: `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}` }
-  })
-  return map
-}
-const todayKey = () => DAY_ORDER[(new Date().getDay() + 6) % 7]
+const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}` }
+const todayDateStr = () => { const n = new Date(); return `${n.getDate()} ${MONTHS[n.getMonth()]} ${n.getFullYear()}` }
 const phaseName = (w: number) => (w <= 4 ? 'Foundation' : w <= 8 ? 'Strength & Skill' : 'Consolidation')
 
 export default function TodayWorkout() {
   const params = useSearchParams()
-  const WD = useMemo(weekDates, [])
-  const tKey = todayKey()
 
   type TodayCache = { plan: PlanDay[]; dayDone: Record<string, string[]>; currentWeek: number }
   const [plan, setPlan] = useState<PlanDay[]>(() => cacheGet<TodayCache>('today')?.plan ?? [])
@@ -44,7 +31,7 @@ export default function TodayWorkout() {
   const [currentWeek, setCurrentWeek] = useState(() => cacheGet<TodayCache>('today')?.currentWeek ?? 1)
   const [loading, setLoading] = useState(() => !cacheHas('today'))
   const [error, setError] = useState<string | null>(null)
-  const [sel, setSel] = useState<string>(tKey)
+  const [sel, setSel] = useState<string>('')
   const [wm, setWm] = useState<{ open: boolean; startId?: string }>({ open: false })
 
   const load = useCallback(async () => {
@@ -63,10 +50,13 @@ export default function TodayWorkout() {
 
   useEffect(() => { void load() }, [load])
 
+  const tKey = cycleTodayKey(plan)
+
   useEffect(() => {
     const qp = params.get('day')
-    if (qp && DAY_ORDER.includes(qp)) setSel(qp)
+    if (qp) setSel(qp)
   }, [params])
+  useEffect(() => { if (!sel && plan.length) setSel(cycleTodayKey(plan)) }, [plan, sel])
 
   if (loading) return <TodaySkeleton />
   if (error) {
@@ -74,13 +64,13 @@ export default function TodayWorkout() {
   }
 
   const dd = plan.find((d) => d.key === sel) ?? plan.find((d) => d.key === tKey) ?? plan[0]
-  if (!dd) return <div className="animate-fade-in"><Card className="p-10"><EmptyState icon="ClipboardCheck" title="No plan yet" description="Build your week in the Plan Builder." /></Card></div>
+  if (!dd) return <div className="animate-fade-in"><Card className="p-10"><EmptyState icon="ClipboardCheck" title="No plan yet" description="Build your cycle in the Plan Builder." /></Card></div>
 
-  const selIso = WD[sel].iso
+  const selIso = todayISO()
   const exIds = flattenExercises(dd).map((e) => e.id)
   const doneIds = (dayDone[selIso] ?? []).filter((id) => exIds.includes(id))
   const pct = exIds.length ? Math.round((doneIds.length / exIds.length) * 100) : 0
-  const isToday = sel === tKey
+  const isToday = dd.key === tKey
 
   const toggle = (id: string) => {
     const has = (dayDone[selIso] ?? []).includes(id)
@@ -102,8 +92,8 @@ export default function TodayWorkout() {
       {/* header */}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{isToday ? "Today's Workout" : `${dd.label}'s Workout`}</h1>
-          <p className="mt-1 text-sm text-muted">{WD[sel].dateStr} · Week {currentWeek} of 12 · {phaseName(currentWeek)}</p>
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{isToday ? "Today's Workout" : dd.title}</h1>
+          <p className="mt-1 text-sm text-muted">{todayDateStr()} · Day {dayOrderIndex(dd.key)} of {plan.length} · Week {currentWeek} of 12 · {phaseName(currentWeek)}</p>
         </div>
         {dayCount(dd) > 0 && (
           <button onClick={() => setWm({ open: true })} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 px-6 text-sm font-bold text-ink-900 shadow-go transition hover:-translate-y-px hover:brightness-105">
@@ -114,15 +104,15 @@ export default function TodayWorkout() {
 
       {/* day strip */}
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
-        {[...plan].sort((a, b) => DAY_ORDER.indexOf(a.key) - DAY_ORDER.indexOf(b.key)).map((d) => {
+        {orderDays(plan).map((d) => {
           const on = d.key === sel
           const isTod = d.key === tKey
           return (
             <motion.button key={d.key} onClick={() => setSel(d.key)} whileTap={{ scale: 0.94 }}
               className={`flex shrink-0 flex-col items-center rounded-xl px-3.5 py-2 transition ${
                 on ? 'border border-lime/40 bg-lime/15 text-lime' : isTod ? 'glass-chip border-lime/25 text-white' : 'glass-chip text-muted hover:text-white'}`}>
-              <b className="text-base font-bold leading-none">{WD[d.key].dnum}</b>
-              <span className="mt-1 text-[11px]">{SHORT[d.key]}</span>
+              <b className="text-base font-bold leading-none">{dayOrderIndex(d.key)}</b>
+              <span className="mt-1 whitespace-nowrap text-[11px]">{cycleShortLabel(d)}</span>
             </motion.button>
           )
         })}

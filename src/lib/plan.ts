@@ -22,6 +22,46 @@ export interface PlanDay { key: string; label: string; title: string; focus: str
 
 export const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 
+// ---------------------------------------------------------------------------
+// Rotating cycle helpers. The plan is a rotating cycle of N days (keys like
+// `day-01`..`day-10`), decoupled from the calendar weekday. Legacy weekday-keyed
+// plans still order correctly via DAY_ORDER. "Today's" cycle day advances by the
+// calendar date modulo the cycle length — completions are keyed by date, so this
+// only chooses the default day; you can pick any day from the strip.
+// ---------------------------------------------------------------------------
+
+/** Position of a day in the cycle. `day-03` → 3; weekday keys → 1..7; else last. */
+export function dayOrderIndex(key: string): number {
+  const m = /^day-0*(\d+)$/.exec(key)
+  if (m) return Number(m[1])
+  const i = DAY_ORDER.indexOf(key)
+  return i === -1 ? 900 : i + 1
+}
+
+/** Days sorted into cycle order. */
+export function orderDays<T extends { key: string }>(days: T[]): T[] {
+  return [...days].sort((a, b) => dayOrderIndex(a.key) - dayOrderIndex(b.key))
+}
+
+/** The cycle day that is "today" = calendar day modulo cycle length. */
+export function cycleTodayKey(days: { key: string }[]): string {
+  const ordered = orderDays(days)
+  if (!ordered.length) return ''
+  const epochDay = Math.floor(new Date().setHours(0, 0, 0, 0) / 86400000)
+  const idx = ((epochDay % ordered.length) + ordered.length) % ordered.length
+  return ordered[idx].key
+}
+
+/** Short chip label for a cycle day ("Pull", "Push", "Recovery", "Rest"…). */
+export function cycleShortLabel(day: { key: string; title?: string; isRest?: boolean }): string {
+  if (day.isRest) return 'Rest'
+  const t = day.title ?? ''
+  if (/recovery/i.test(t)) return 'Recovery'
+  if (/condition/i.test(t)) return 'Cardio'
+  const first = t.split(/[ +/]/)[0]
+  return first || `D${dayOrderIndex(day.key)}`
+}
+
 export interface FlatExercise extends PlanExercise { sectionName: string }
 
 /** All exercises of a day in order, each tagged with its section name. */

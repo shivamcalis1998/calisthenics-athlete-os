@@ -66,6 +66,9 @@ export interface Exercise {
   skillTag?: string // link to a skill id
 }
 
+// A plan day key. The app uses a rotating cycle (`day-01`..`day-N`), but the
+// weekday literals are kept for legacy data + autocomplete. `(string & {})`
+// widens the union to accept any cycle key while preserving the literals.
 export type WeekdayKey =
   | 'monday'
   | 'tuesday'
@@ -74,6 +77,7 @@ export type WeekdayKey =
   | 'friday'
   | 'saturday'
   | 'sunday'
+  | (string & {})
 
 export interface DayPlan {
   key: WeekdayKey

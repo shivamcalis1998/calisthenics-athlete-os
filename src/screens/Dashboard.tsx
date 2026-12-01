@@ -14,9 +14,9 @@ import {
   computeStreak,
   getDayPlan,
   latestMetric,
-  todayKey,
   weeklyCompletion,
 } from '@/lib/selectors'
+import { cycleTodayKey, orderDays, dayOrderIndex } from '@/lib/plan'
 import { formatShortDate } from '@/lib/utils'
 import { DEFAULT_PROFILE, DEFAULT_NUTRITION_TARGETS, DEFAULT_REC } from '@/data/seed'
 import type {
@@ -115,7 +115,7 @@ export default function Dashboard() {
     })()
     return () => { alive = false }
   }, [])
-  const tKey = todayKey()
+  const tKey = cycleTodayKey(state.plan) as WeekdayKey
   const today = getDayPlan(state, tKey)
   const streak = computeStreak(state.workoutLogs)
   const completion = weeklyCompletion(state)
@@ -326,7 +326,7 @@ export default function Dashboard() {
             </Link>
           </h3>
           <ul className="mt-3 space-y-0.5">
-            {state.plan.map((d) => {
+            {orderDays(state.plan).map((d) => {
               const done = week?.completedDays[d.key]
               const isToday = d.key === tKey
               const state_ = d.isRest ? 'rest' : done ? 'done' : isToday ? 'cur' : 'todo'
@@ -337,7 +337,7 @@ export default function Dashboard() {
                     {state_ === 'rest' && <Icons.Moon size={13} />}
                     {state_ === 'cur' && <span className="h-[7px] w-[7px] rounded-full bg-lime" />}
                   </span>
-                  <span className={`w-9 ${state_ === 'cur' ? 'text-lime' : 'text-[#C9CCCE]'}`}>{d.label.slice(0, 3)}</span>
+                  <span className={`w-9 ${state_ === 'cur' ? 'text-lime' : 'text-[#C9CCCE]'}`}>D{dayOrderIndex(d.key)}</span>
                   <span className={state_ === 'done' ? 'text-[#A6F05A]' : ''}>{d.title}</span>
                 </li>
               )

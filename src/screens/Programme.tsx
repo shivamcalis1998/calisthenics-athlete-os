@@ -14,7 +14,6 @@ import { ProgrammeSkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 
-const WEEKDAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 const PH: [string, string, string, [number, number]][] = [
   ['Phase 1', 'Weeks 1–4', 'Foundation', [1, 4]],
   ['Phase 2', 'Weeks 5–8', 'Strength & Skill', [5, 8]],
@@ -57,7 +56,8 @@ export default function Programme() {
   const weekCompletion = (w: number) => {
     const pw = programme.find((p) => p.week === w)
     if (!pw) return 0
-    return Math.round((WEEKDAY_ORDER.filter((k) => pw.completedDays?.[k]).length / 6) * 100)
+    const done = Object.values(pw.completedDays ?? {}).filter(Boolean).length
+    return Math.min(100, Math.round((done / 7) * 100))
   }
   const setCurrent = async (w: number) => {
     setCur(w); cacheSet('programme', { cur: w, programme })

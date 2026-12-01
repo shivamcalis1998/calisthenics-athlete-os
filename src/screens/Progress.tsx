@@ -15,7 +15,7 @@ import { toast } from '@/components/Toast'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { todayISO, formatShortDate } from '@/lib/utils'
-import { DAY_ORDER } from '@/lib/plan'
+import { orderDays, dayOrderIndex } from '@/lib/plan'
 
 const STRIP = [
   { id: 'm-weight', label: 'Weight', icon: 'scale', unit: 'kg' },
@@ -31,7 +31,6 @@ const MS: [string, string, number][] = [
   ['10 strict pull-ups', 'm-pullups', 10], ['20 dips', 'm-dips', 20], ['60 push-ups', 'm-pushups', 60],
   ['30 sec L-sit', 'm-lsit', 30], ['3 min handstand', 'm-wallhs', 180],
 ]
-const DSHORT: Record<string, string> = { monday: 'Mon', tuesday: 'Tue', wednesday: 'Wed', thursday: 'Thu', friday: 'Fri', saturday: 'Sat', sunday: 'Sun' }
 
 interface MDef { id: string; label: string; unit: string }
 interface MEntry { id: string; metricId: string; date: string; value: number }
@@ -121,10 +120,10 @@ export default function Progress() {
   }
 
   const miniDefs: [string, string][] = [['m-pullups', 'Pull-up strength'], ['m-pushups', 'Push-up performance'], ['m-dips', 'Dip performance'], ['m-run10k', 'Running time']]
-  const ordered = DAY_ORDER.map((k) => days.find((d) => d.key === k)).filter(Boolean) as PDay[]
+  const ordered = orderDays(days)
   const vol = ordered.map((d) => (d.isRest ? 0 : d.sets))
   const trainingDays = ordered.filter((d) => !d.isRest).length
-  const completed = DAY_ORDER.filter((k) => week?.completedDays[k]).length
+  const completed = ordered.filter((d) => !d.isRest && week?.completedDays[d.key]).length
   const completion = trainingDays ? Math.round((completed / trainingDays) * 100) : 0
 
   const prs = defs.filter((m) => m.id !== 'm-weight' && recs(m.id).length).map((m) => ({ label: m.label, best: Math.max(...recs(m.id).map((r) => r.value)), unit: m.unit }))
@@ -164,11 +163,11 @@ export default function Progress() {
           const q = series(id, 'ALL')
           return <article key={id} className="card mi"><h4>{label}<small>{def(id)?.unit}</small></h4>{q.length ? <LineChart pts={q} h={120} w={300} unit={def(id)?.unit} label={label} /> : <p className="empty">No data yet.</p>}</article>
         })}
-        <article className="card mi"><h4>Planned workout volume<small>sets / day</small></h4><BarChart vals={vol} labels={ordered.map((d) => DSHORT[d.key])} h={130} w={300} hi={3} label="Planned sets per day" /></article>
+        <article className="card mi"><h4>Planned workout volume<small>sets / day</small></h4><BarChart vals={vol} labels={ordered.map((d) => `D${dayOrderIndex(d.key)}`)} h={130} w={300} hi={3} label="Planned sets per day" /></article>
         <article className="card mi"><h4>Training consistency<small>this week</small></h4>
           <div className="cons">
             <Gauge pct={completion} label="weekly completion" big={`${completion}%`} />
-            <div className="cdots">{ordered.map((d) => <span key={d.key} className={week?.completedDays[d.key] ? 'ok' : d.isRest ? 'rest' : ''}>{DSHORT[d.key].charAt(0)}</span>)}</div>
+            <div className="cdots">{ordered.map((d) => <span key={d.key} className={week?.completedDays[d.key] ? 'ok' : d.isRest ? 'rest' : ''}>{dayOrderIndex(d.key)}</span>)}</div>
           </div>
         </article>
       </div>

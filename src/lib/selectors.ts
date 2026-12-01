@@ -1,5 +1,4 @@
 import type { AppState, WeekdayKey } from '@/store/types'
-import { WEEKDAY_ORDER } from '@/data/programme'
 import { todayISO } from './utils'
 
 export function todayKey(): WeekdayKey {
@@ -42,7 +41,7 @@ export function weeklyCompletion(state: Pick<AppState, 'programme' | 'currentWee
   const week = state.programme.find((w) => w.week === state.currentWeek)
   if (!week) return 0
   const trainingDays = state.plan.filter((d) => !d.isRest).length
-  const completed = WEEKDAY_ORDER.filter((k) => week.completedDays[k]).length
+  const completed = state.plan.filter((d) => !d.isRest && week.completedDays[d.key]).length
   return trainingDays ? Math.round((completed / trainingDays) * 100) : 0
 }
 

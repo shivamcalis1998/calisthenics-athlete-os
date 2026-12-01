@@ -1,5 +1,5 @@
 -- ==========================================================================
--- all_in_one.sql  —  AUTO-GENERATED (schema/00-19 + seed/01-07, in order).
+-- all_in_one.sql  —  AUTO-GENERATED (schema/00-20 + seed/01-07, in order).
 -- Paste this whole file into the Supabase dashboard SQL editor and Run.
 -- Re-running is safe (idempotent). Do NOT edit here; edit sources & regenerate.
 -- ==========================================================================
@@ -38,6 +38,7 @@ create or replace function public.new_id()
 returns text language sql volatile as $$
   select gen_random_uuid()::text;
 $$;
+
 
 -- ===== schema/01_auth_profiles.sql =====
 
@@ -160,6 +161,7 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+
 -- ===== schema/02_catalog_exercises.sql =====
 
 -- ============================================================================
@@ -214,6 +216,7 @@ drop policy if exists "objective_catalog read" on public.objective_catalog;
 create policy "objective_catalog read" on public.objective_catalog
   for select to authenticated using (true);
 
+
 -- ===== schema/03_catalog_skills.sql =====
 
 -- ============================================================================
@@ -249,6 +252,7 @@ drop policy if exists "skill_catalog_steps read" on public.skill_catalog_steps;
 create policy "skill_catalog_steps read" on public.skill_catalog_steps
   for select to authenticated using (true);
 
+
 -- ===== schema/04_catalog_nutrition.sql =====
 
 -- ============================================================================
@@ -275,6 +279,7 @@ alter table public.food_catalog enable row level security;
 drop policy if exists "food_catalog read" on public.food_catalog;
 create policy "food_catalog read" on public.food_catalog
   for select to authenticated using (true);
+
 
 -- ===== schema/05_catalog_metrics.sql =====
 
@@ -308,6 +313,7 @@ alter table public.metric_catalog enable row level security;
 drop policy if exists "metric_catalog read" on public.metric_catalog;
 create policy "metric_catalog read" on public.metric_catalog
   for select to authenticated using (true);
+
 
 -- ===== schema/06_catalog_programme.sql =====
 
@@ -381,6 +387,7 @@ drop policy if exists "milestone_catalog read" on public.milestone_catalog;
 create policy "milestone_catalog read" on public.milestone_catalog
   for select to authenticated using (true);
 
+
 -- ===== schema/07_training_plan.sql =====
 
 -- ============================================================================
@@ -437,6 +444,7 @@ create policy "user_plan_exercises self rw" on public.user_plan_exercises
 
 create index if not exists user_plan_exercises_day_idx
   on public.user_plan_exercises (user_id, day_key, sort);
+
 
 -- ===== schema/08_sessions.sql =====
 
@@ -593,6 +601,7 @@ drop policy if exists "day_completions self rw" on public.day_completions;
 create policy "day_completions self rw" on public.day_completions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+
 -- ===== schema/09_skills.sql =====
 
 -- ============================================================================
@@ -655,6 +664,7 @@ create policy "skill_history self rw" on public.skill_history
 create index if not exists skill_history_skill_idx
   on public.skill_history (user_id, skill_id, date);
 
+
 -- ===== schema/10_metrics.sql =====
 
 -- ============================================================================
@@ -696,6 +706,7 @@ create policy "metric_entries self rw" on public.metric_entries
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create index if not exists metric_entries_metric_idx
   on public.metric_entries (user_id, metric_id, date);
+
 
 -- ===== schema/11_nutrition.sql =====
 
@@ -775,6 +786,7 @@ drop policy if exists "water_entries self rw" on public.water_entries;
 create policy "water_entries self rw" on public.water_entries
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+
 -- ===== schema/12_cardio.sql =====
 
 -- ============================================================================
@@ -813,6 +825,7 @@ drop policy if exists "skips self rw" on public.skips;
 create policy "skips self rw" on public.skips
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create index if not exists skips_date_idx on public.skips (user_id, date);
+
 
 -- ===== schema/13_recovery.sql =====
 
@@ -854,6 +867,7 @@ drop policy if exists "recovery_mobility self rw" on public.recovery_mobility;
 create policy "recovery_mobility self rw" on public.recovery_mobility
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+
 -- ===== schema/14_programme.sql =====
 
 -- ============================================================================
@@ -894,6 +908,7 @@ drop policy if exists "user_programme_days self rw" on public.user_programme_day
 create policy "user_programme_days self rw" on public.user_programme_days
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+
 -- ===== schema/15_roadmap.sql =====
 
 -- ============================================================================
@@ -922,6 +937,7 @@ create policy "user_milestones self rw" on public.user_milestones
 drop trigger if exists user_milestones_touch on public.user_milestones;
 create trigger user_milestones_touch before update on public.user_milestones
   for each row execute function public.touch_updated_at();
+
 
 -- ===== schema/16_academy.sql =====
 
@@ -994,6 +1010,7 @@ alter table public.academy_milestones enable row level security;
 drop policy if exists "academy_milestones self rw" on public.academy_milestones;
 create policy "academy_milestones self rw" on public.academy_milestones
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
 
 -- ===== schema/17_provisioning.sql =====
 
@@ -1127,6 +1144,7 @@ $$;
 revoke all on function public.seed_user_defaults(uuid) from public;
 grant execute on function public.seed_user_defaults(uuid) to authenticated;
 
+
 -- ===== schema/18_plan_sections.sql =====
 
 -- ============================================================================
@@ -1208,6 +1226,7 @@ create policy "exercise-images owner delete" on storage.objects
   using (bucket_id = 'exercise-images'
          and (storage.foldername(name))[1] = auth.uid()::text);
 
+
 -- ===== schema/19_grants.sql =====
 
 -- ============================================================================
@@ -1239,6 +1258,25 @@ alter default privileges in schema public
   grant usage, select on sequences to anon, authenticated;
 alter default privileges in schema public
   grant execute on functions to anon, authenticated;
+
+
+-- ===== schema/20_cycle_keys.sql =====
+
+-- ============================================================================
+-- 20_cycle_keys.sql — allow arbitrary plan-day keys (10-day rotating cycle)
+-- The original schema pinned day keys to the 7 weekday names via CHECK
+-- constraints. The plan is now a rotating cycle (`day-01`..`day-N`), so these
+-- checks are dropped. Keys stay plain text (still PK / FK constrained).
+-- Run AFTER the tables exist (02/06/07/08/14). Idempotent.
+-- Depends on: 06, 07, 08, 14
+-- ============================================================================
+
+alter table public.plan_template_days    drop constraint if exists plan_template_days_key_check;
+alter table public.user_plan_days         drop constraint if exists user_plan_days_key_check;
+alter table public.workout_logs           drop constraint if exists workout_logs_day_key_check;
+alter table public.active_sessions        drop constraint if exists active_sessions_day_key_check;
+alter table public.user_programme_days    drop constraint if exists user_programme_days_day_key_check;
+
 
 -- ===== seed/01_equipment_objectives.sql =====
 
@@ -1275,52 +1313,95 @@ insert into public.objective_catalog (id, label, sort) values
   ('ob-academy',    'Establish my own calisthenics academy', 15)
 on conflict (id) do update set label = excluded.label, sort = excluded.sort;
 
+
 -- ===== seed/02_skills.sql =====
 
 -- ============================================================================
 -- seed/02_skills.sql — skill catalog + progression ladders
--- Source: data/skills.ts DEFAULT_SKILLS
--- Idempotent.
+-- Source: data/skillLibrary.ts SKILL_LIBRARY (kept in sync)
+-- Idempotent. Re-running ADDS any new skills to existing users too (the
+-- provisioning RPC inserts catalog skills they don't yet have).
 -- ============================================================================
 
 insert into public.skill_catalog (id, name, vis, note, sort) values
-  ('planche',    'Planche',          'img:planche',  'Static strength skill. Lean until the wrists load, protract and keep the hips level.', 1),
-  ('frontlever', 'Front Lever',      'frontLever',   'Depress the scapula, hollow the body, pull the bar toward the hips.', 2),
-  ('backlever',  'Back Lever',       'backLever',    'Shoulder extension skill. Go slowly through skin-the-cat before holding.', 3),
-  ('handstand',  'Handstand',        'handstand',    'Stack wrists, shoulders, hips. Spread fingers, push the floor away.', 4),
-  ('muscleup',   'Muscle-up',        'img:muscleUp', 'Next milestone: first muscle-up (60% on the programme milestone).', 5),
-  ('humanflag',  'Human Flag',       'humanFlag',    'Push with the bottom arm, pull with the top; lateral core is the limiter.', 6),
-  ('lsit',       'L-Sit',            'lsit',         'Depress shoulders, lock knees, point toes.', 7),
-  ('onearm',     'One-Arm Pull-up',  'oneArm',       'Long-term goal. Build weighted pulling and archer volume first.', 8)
+  ('planche',       'Planche',                 'img:planche',  'Straight-arm pushing hold. Protract hard, lean until the wrists load, keep the hips level.', 1),
+  ('pseudoplanche', 'Pseudo-Planche Push-up',  'psPush',       'Hands low by the hips, scapula fully protracted, lean forward - the protraction is what keeps collapsing. Build the protracted hold first.', 2),
+  ('ninety',        '90-degree Push-up',       'plancheLean',  'Bent-arm planche push-up. Build a strong pseudo-planche push-up and planche lean first.', 3),
+  ('hspu',          'Handstand Push-up',       'wallHS',       'Vertical pressing power. Build pike strength, add range on the wall, then go freestanding.', 4),
+  ('ringdips',      'Ring Dips',               'ringPush',     'The rings fight you for balance. Own the support hold, turn the rings out, then add depth and load.', 5),
+  ('muscleup',      'Muscle-up',               'img:muscleUp', 'Bar pull-to-dip transition. Explosive chest-to-bar pulling plus a confident false grip unlock the turnover.', 6),
+  ('ringmuscleup',  'Ring Muscle-up',          'muscleUp',     'The hardest muscle-up - the rings add instability on top of the false grip. Own ring dips and a false-grip pull-up first.', 7),
+  ('frontlever',    'Front Lever',             'frontLever',   'Depress and retract the scapula, hollow the body, drive the bar toward the hips.', 8),
+  ('backlever',     'Back Lever',              'backLever',    'Shoulder-extension hold. Earn the German hang before holding - go slow.', 9),
+  ('onearm',        'One-Arm Pull-up',         'oneArm',       'Long-term pulling goal. Bank weighted pull-up and archer volume first.', 10),
+  ('handstand',     'Handstand',               'handstand',    'Stack wrists, shoulders and hips. Spread the fingers and push the floor away.', 11),
+  ('humanflag',     'Human Flag',              'humanFlag',    'Push with the bottom arm, pull with the top; lateral core and shoulders are the limiter.', 12),
+  ('lsit',          'L-Sit',                   'lsit',         'Depress the shoulders, lock the knees, point the toes. Compression sets the ceiling.', 13),
+  ('dragonflag',    'Dragon Flag',             'hollow',       'Full-body anterior core. Keep the body rigid and lower under control - no piking.', 14),
+  ('pistol',        'Pistol Squat',            'squat',        'Single-leg squat. Ankle mobility and a controlled deep squat come first.', 15)
 on conflict (id) do update
   set name = excluded.name, vis = excluded.vis, note = excluded.note, sort = excluded.sort;
 
 delete from public.skill_catalog_steps where skill_id in
-  ('planche','frontlever','backlever','handstand','muscleup','humanflag','lsit','onearm');
+  ('planche','pseudoplanche','ninety','hspu','ringdips','muscleup','ringmuscleup',
+   'frontlever','backlever','onearm','handstand','humanflag','lsit','dragonflag','pistol');
 
 insert into public.skill_catalog_steps (skill_id, step_index, label) values
   ('planche',0,'Planche lean'),('planche',1,'Frog stand'),('planche',2,'Tuck planche'),
-  ('planche',3,'Advanced tuck'),('planche',4,'Straddle planche'),('planche',5,'Full planche'),
+  ('planche',3,'Advanced tuck planche'),('planche',4,'Straddle planche'),('planche',5,'Full planche'),
 
-  ('frontlever',0,'Dead hang'),('frontlever',1,'Tuck front lever'),('frontlever',2,'Advanced tuck'),
-  ('frontlever',3,'One-leg'),('frontlever',4,'Straddle'),('frontlever',5,'Full front lever'),
+  ('pseudoplanche',0,'Protracted plank hold'),('pseudoplanche',1,'Pseudo-planche hold'),
+  ('pseudoplanche',2,'Pseudo-planche push-up (slight lean)'),('pseudoplanche',3,'Deep pseudo-planche push-up'),
+  ('pseudoplanche',4,'Feet-elevated pseudo-planche push-up'),('pseudoplanche',5,'Full-lean pseudo-planche push-up'),
 
-  ('backlever',0,'Skin the cat'),('backlever',1,'Tuck back lever'),('backlever',2,'Advanced tuck'),
-  ('backlever',3,'Straddle'),('backlever',4,'Full back lever'),
+  ('ninety',0,'Pseudo-planche push-up'),('ninety',1,'Deep pseudo-planche push-up'),
+  ('ninety',2,'Planche-lean push-up'),('ninety',3,'Tuck 90-degree hold'),
+  ('ninety',4,'Straddle 90-degree push-up'),('ninety',5,'Full 90-degree push-up'),
 
-  ('handstand',0,'Wall plank'),('handstand',1,'Chest-to-wall'),('handstand',2,'Kick-up to wall'),
-  ('handstand',3,'Freestanding'),('handstand',4,'Handstand walk'),
+  ('hspu',0,'Pike push-up'),('hspu',1,'Feet-elevated pike push-up'),('hspu',2,'Wall HSPU negative'),
+  ('hspu',3,'Wall HSPU (full range)'),('hspu',4,'Deficit wall HSPU'),('hspu',5,'Freestanding HSPU'),
 
-  ('muscleup',0,'Explosive pull-up'),('muscleup',1,'Chest-to-bar'),('muscleup',2,'Low-bar transition'),
-  ('muscleup',3,'Bar muscle-up'),('muscleup',4,'Strict muscle-up'),
+  ('ringdips',0,'Parallel-bar dips'),('ringdips',1,'Ring support hold'),
+  ('ringdips',2,'Ring support turned out (RTO)'),('ringdips',3,'Ring dip negatives'),
+  ('ringdips',4,'Ring dips'),('ringdips',5,'Ring dips turned out'),('ringdips',6,'Weighted ring dips'),
 
-  ('humanflag',0,'Vertical flag'),('humanflag',1,'Tuck flag'),('humanflag',2,'Straddle flag'),
-  ('humanflag',3,'Full flag'),
+  ('muscleup',0,'Explosive pull-up'),('muscleup',1,'Chest-to-bar pull-up'),
+  ('muscleup',2,'False-grip hang & pull'),('muscleup',3,'Transition negative'),
+  ('muscleup',4,'Low-bar / jumping muscle-up'),('muscleup',5,'Bar muscle-up'),
 
-  ('lsit',0,'Tuck L-sit'),('lsit',1,'One-leg L-sit'),('lsit',2,'Full L-sit'),('lsit',3,'V-sit'),
+  ('ringmuscleup',0,'Ring support hold (RTO)'),('ringmuscleup',1,'False-grip ring row'),
+  ('ringmuscleup',2,'False-grip ring pull-up'),('ringmuscleup',3,'Ring dips'),
+  ('ringmuscleup',4,'Ring transition negative'),('ringmuscleup',5,'Banded / jumping ring muscle-up'),
+  ('ringmuscleup',6,'Strict ring muscle-up'),
 
-  ('onearm',0,'Weighted pull-up'),('onearm',1,'Archer pull-up'),('onearm',2,'Assisted one-arm'),
-  ('onearm',3,'Eccentric one-arm'),('onearm',4,'One-arm pull-up');
+  ('frontlever',0,'Tuck front lever'),('frontlever',1,'Advanced tuck front lever'),
+  ('frontlever',2,'One-leg front lever'),('frontlever',3,'Straddle front lever'),
+  ('frontlever',4,'Half-lay front lever'),('frontlever',5,'Full front lever'),
+
+  ('backlever',0,'Skin the cat'),('backlever',1,'German hang'),('backlever',2,'Tuck back lever'),
+  ('backlever',3,'Advanced tuck back lever'),('backlever',4,'One-leg back lever'),
+  ('backlever',5,'Straddle back lever'),('backlever',6,'Full back lever'),
+
+  ('onearm',0,'Weighted pull-up'),('onearm',1,'Archer pull-up'),('onearm',2,'Typewriter pull-up'),
+  ('onearm',3,'Assisted one-arm (band)'),('onearm',4,'One-arm negative'),('onearm',5,'One-arm pull-up'),
+
+  ('handstand',0,'Wrist prep & wall plank'),('handstand',1,'Chest-to-wall hold'),
+  ('handstand',2,'Kick-up to wall'),('handstand',3,'Heel-pull balance'),
+  ('handstand',4,'Freestanding handstand'),('handstand',5,'Handstand walk'),
+
+  ('humanflag',0,'Support press hold'),('humanflag',1,'Vertical flag'),('humanflag',2,'Chamber hold'),
+  ('humanflag',3,'Tuck flag'),('humanflag',4,'Straddle flag'),('humanflag',5,'Full flag'),
+
+  ('lsit',0,'Foot-supported L-sit'),('lsit',1,'Tuck L-sit'),('lsit',2,'One-leg L-sit'),
+  ('lsit',3,'Full L-sit'),('lsit',4,'L-sit to V-sit raise'),('lsit',5,'V-sit'),
+
+  ('dragonflag',0,'Hollow body hold'),('dragonflag',1,'Tuck dragon flag negative'),
+  ('dragonflag',2,'Tuck dragon flag'),('dragonflag',3,'Straddle dragon flag'),
+  ('dragonflag',4,'Single-leg dragon flag'),('dragonflag',5,'Full dragon flag'),
+
+  ('pistol',0,'Box squat (assisted)'),('pistol',1,'Deep squat hold'),('pistol',2,'Elevated pistol'),
+  ('pistol',3,'Rolling pistol'),('pistol',4,'Band / TRX-assisted pistol'),('pistol',5,'Full pistol squat');
+
 
 -- ===== seed/03_foods.sql =====
 
@@ -1378,6 +1459,7 @@ on conflict (id) do update set
   calories = excluded.calories, protein_g = excluded.protein_g, carbs_g = excluded.carbs_g,
   fat_g = excluded.fat_g, is_quick = excluded.is_quick, sort = excluded.sort;
 
+
 -- ===== seed/04_metrics.sql =====
 
 -- ============================================================================
@@ -1430,6 +1512,7 @@ on conflict (id) do update set
   label = excluded.label, unit = excluded.unit, category = excluded.category,
   higher_is_better = excluded.higher_is_better, sort = excluded.sort;
 
+
 -- ===== seed/05_programme_and_milestones.sql =====
 
 -- ============================================================================
@@ -1469,89 +1552,116 @@ insert into public.milestone_catalog (id, title, phase, sort) values
 on conflict (id) do update set
   title = excluded.title, phase = excluded.phase, sort = excluded.sort;
 
+
 -- ===== seed/06_plan_template.sql =====
 
 -- ============================================================================
--- seed/06_plan_template.sql — default weekly split (days + exercises)
--- Source: data/programme.ts DEFAULT_PLAN
--- Also derives exercise_catalog from the distinct movements in the plan.
--- Idempotent.
+-- seed/06_plan_template.sql — default 10-DAY ROTATING CYCLE (days + exercises)
+-- Source: data/programme.ts DEFAULT_PLAN (beginner skill + strength cycle).
+-- Keys are day-01..day-10 (not weekdays): the app picks "today" from the
+-- calendar date modulo the cycle length. Also derives exercise_catalog.
+-- Idempotent. Clears the old (weekday) template first so re-seeding is clean.
 -- ============================================================================
 
+delete from public.plan_template_exercises;
+delete from public.plan_template_sections;
+delete from public.plan_template_days;
+
 insert into public.plan_template_days (key, label, title, focus, is_rest, sort) values
-  ('monday','Monday','Planche + Push','Straight-arm pushing strength and pressing volume',false,1),
-  ('tuesday','Tuesday','Pull + Muscle-up','Vertical pulling power and muscle-up transition',false,2),
-  ('wednesday','Wednesday','Handstand + Legs + Cardio','Balance, lower body and easy conditioning',false,3),
-  ('thursday','Thursday','Planche + Push','Planche development and pressing',false,4),
-  ('friday','Friday','Front Lever + Pull','Horizontal pulling and front lever progression',false,5),
-  ('saturday','Saturday','Freestyle + Endurance + Mobility','Skill play, aerobic base and mobility',false,6),
-  ('sunday','Sunday','Rest','Full recovery',true,7)
+  ('day-01','Day 1','Pull Strength','Build your first strict pull-up - negatives, band work and rows',false,1),
+  ('day-02','Day 2','Push Strength','Push-up and dip strength, first planche and HSPU foundations',false,2),
+  ('day-03','Day 3','Legs + Core','Lower-body strength, single-leg control and midline',false,3),
+  ('day-04','Day 4','Active Recovery + Mobility','Light movement, mobility and short handstand prep',false,4),
+  ('day-05','Day 5','Pull + Muscle-up Prep','More pulling strength plus the muscle-up grip and explosive pull',false,5),
+  ('day-06','Day 6','Push + Handstand','Handstand balance plus pressing and dip strength',false,6),
+  ('day-07','Day 7','Legs + Conditioning','Lower-body power and conditioning to stay lean',false,7),
+  ('day-08','Day 8','Active Recovery + Mobility','Second recovery day - mobility, light handstand, easy cardio',false,8),
+  ('day-09','Day 9','Skill + Full Body','Fresh skill practice plus a light full-body strength touch',false,9),
+  ('day-10','Day 10','Rest','Full recovery - sleep, nutrition, light walking only',true,10)
 on conflict (key) do update set
   label = excluded.label, title = excluded.title, focus = excluded.focus,
   is_rest = excluded.is_rest, sort = excluded.sort;
 
-delete from public.plan_template_exercises;
-
 insert into public.plan_template_exercises
   (id, day_key, sort, name, metric, sets, reps, hold_seconds, rest_seconds, notes, skill_tag) values
-  -- Monday — Planche + Push
-  ('pt-mon-01','monday',1,'Wrist circles','duration',1,null,'60',30,'Warm-up',null),
-  ('pt-mon-02','monday',2,'Palm pulses','reps',2,'15',null,30,null,null),
-  ('pt-mon-03','monday',3,'Wrist extensions','reps',2,'15',null,30,null,null),
-  ('pt-mon-04','monday',4,'Scapular push-ups','reps',2,'12',null,45,null,null),
-  ('pt-mon-05','monday',5,'Planche leans','hold',4,null,'12-20',90,null,'planche'),
-  ('pt-mon-06','monday',6,'Frog stand','hold',3,null,'15-20',90,null,'planche'),
-  ('pt-mon-07','monday',7,'Pseudo-planche push-ups','reps',3,'6-8',null,120,null,'planche'),
-  ('pt-mon-08','monday',8,'Ring dips','reps',3,'6-10',null,120,null,null),
-  ('pt-mon-09','monday',9,'Pike push-ups','reps',3,'8-10',null,90,null,'handstand'),
-  ('pt-mon-10','monday',10,'Ring push-ups','reps',2,'10-12',null,90,null,null),
-  ('pt-mon-11','monday',11,'Hollow body hold','hold',3,null,'30-40',60,null,null),
+  -- Day 1 — Pull Strength
+  ('pt-d01-01','day-01',1,'Dead hang','hold',3,null,'15-30',60,'Warm-up - build grip',null),
+  ('pt-d01-02','day-01',2,'Scapular pull-ups','reps',3,'8-10',null,45,'Shoulders down, no elbow bend',null),
+  ('pt-d01-03','day-01',3,'Negative pull-ups','reps',4,'3-5',null,120,'Jump to the top, 2s hold, 3-5s lower',null),
+  ('pt-d01-04','day-01',4,'Band-assisted pull-ups','reps',3,'5-8',null,120,'Only as many as stay strict',null),
+  ('pt-d01-05','day-01',5,'Australian rows','reps',3,'8-12',null,90,'Lower the bar to make it harder',null),
+  ('pt-d01-06','day-01',6,'Ring / inverted rows','reps',3,'8-12',null,90,null,null),
+  ('pt-d01-07','day-01',7,'Hollow body hold','hold',3,null,'20-40',60,null,'dragonflag'),
+  ('pt-d01-08','day-01',8,'Ring biceps curls','reps',2,'10-12',null,90,null,null),
 
-  -- Tuesday — Pull + Muscle-up
-  ('pt-tue-01','tuesday',1,'Dead hang','hold',2,null,'20',60,'Warm-up',null),
-  ('pt-tue-02','tuesday',2,'Scapular pull-ups','reps',2,'10',null,45,null,null),
-  ('pt-tue-03','tuesday',3,'Explosive pull-ups','reps',5,'3',null,120,null,'muscleup'),
-  ('pt-tue-04','tuesday',4,'Chest-to-bar pull-ups','reps',3,'3-5',null,120,null,'muscleup'),
-  ('pt-tue-05','tuesday',5,'Low-bar muscle-up transitions','reps',3,'3-5',null,150,null,'muscleup'),
-  ('pt-tue-06','tuesday',6,'Strict pull-ups','reps',3,'5-7',null,120,null,null),
-  ('pt-tue-07','tuesday',7,'Ring rows','reps',3,'10-12',null,90,null,null),
-  ('pt-tue-08','tuesday',8,'Ring chin-ups','reps',2,'6-8',null,90,null,null),
-  ('pt-tue-09','tuesday',9,'Hanging leg raises','reps',3,'8-12',null,90,null,null),
+  -- Day 2 — Push Strength
+  ('pt-d02-01','day-02',1,'Wrist & shoulder prep','duration',1,null,'90',30,'Warm-up',null),
+  ('pt-d02-02','day-02',2,'Push-ups (incline to full)','reps',4,'8-12',null,90,'Use an incline until you reach full depth',null),
+  ('pt-d02-03','day-02',3,'Pseudo-planche push-ups','reps',3,'5-8',null,120,'Keep the scapula protracted','pseudoplanche'),
+  ('pt-d02-04','day-02',4,'Planche lean','hold',3,null,'10-20',90,null,'planche'),
+  ('pt-d02-05','day-02',5,'Dips (bench to parallel bar)','reps',3,'5-8',null,120,'Bench/support-assisted until strong',null),
+  ('pt-d02-06','day-02',6,'Pike push-ups','reps',3,'6-10',null,90,null,'hspu'),
+  ('pt-d02-07','day-02',7,'Diamond push-ups','reps',2,'8-12',null,60,null,null),
+  ('pt-d02-08','day-02',8,'Hollow rocks','reps',3,'12-16',null,60,null,null),
 
-  -- Wednesday — Handstand + Legs + Cardio
-  ('pt-wed-01','wednesday',1,'Wall handstand','hold',2,null,'40-60',90,null,'handstand'),
-  ('pt-wed-02','wednesday',2,'Wall heel pulls','reps',4,'4-6',null,90,null,'handstand'),
-  ('pt-wed-03','wednesday',3,'Freestanding kick-ups','reps',1,'10 attempts',null,90,null,'handstand'),
-  ('pt-wed-04','wednesday',4,'Handstand weight shifts','reps',3,'5 each side',null,90,null,'handstand'),
-  ('pt-wed-05','wednesday',5,'Bulgarian split squats','reps',3,'10 each leg',null,90,null,null),
-  ('pt-wed-06','wednesday',6,'Squats','reps',3,'12-15',null,90,null,null),
-  ('pt-wed-07','wednesday',7,'Calf raises','reps',3,'15-20',null,60,null,null),
-  ('pt-wed-08','wednesday',8,'L-sit','hold',3,null,'15-20',90,null,null),
-  ('pt-wed-09','wednesday',9,'Easy cardio','duration',1,null,'600-900',0,'10-15 min easy',null),
+  -- Day 3 — Legs + Core
+  ('pt-d03-01','day-03',1,'Leg swings & hip openers','duration',1,null,'90',30,'Warm-up',null),
+  ('pt-d03-02','day-03',2,'Bodyweight squats','reps',4,'15-20',null,90,null,null),
+  ('pt-d03-03','day-03',3,'Bulgarian split squats','reps',3,'8-12 each leg',null,90,null,null),
+  ('pt-d03-04','day-03',4,'Pistol squat progression','reps',3,'3-6 each leg',null,90,'Box/assisted until controlled','pistol'),
+  ('pt-d03-05','day-03',5,'Nordic curl negatives','reps',3,'4-6',null,90,null,null),
+  ('pt-d03-06','day-03',6,'Calf raises','reps',3,'15-20',null,60,null,null),
+  ('pt-d03-07','day-03',7,'Hanging knee raises','reps',3,'8-12',null,90,null,'lsit'),
+  ('pt-d03-08','day-03',8,'Plank','hold',3,null,'30-45',60,null,null),
 
-  -- Thursday — Planche + Push
-  ('pt-thu-01','thursday',1,'Planche leans','hold',3,null,'12-15',90,null,'planche'),
-  ('pt-thu-02','thursday',2,'Tuck planche progression','hold',4,null,'5-8',120,'Only if ready','planche'),
-  ('pt-thu-03','thursday',3,'Planche lean push-ups','reps',3,'5-6',null,120,null,'planche'),
-  ('pt-thu-04','thursday',4,'Feet-elevated push-ups','reps',3,'10-12',null,90,null,null),
-  ('pt-thu-05','thursday',5,'Ring support hold','hold',3,null,'20',90,null,null),
-  ('pt-thu-06','thursday',6,'Ring triceps extensions','reps',2,'10-12',null,90,null,null),
-  ('pt-thu-07','thursday',7,'Side plank','hold',3,null,'30 each side',60,null,null),
+  -- Day 4 — Active Recovery + Mobility
+  ('pt-d04-01','day-04',1,'Full-body mobility flow','duration',1,null,'900',0,'Shoulders, hips, wrists, thoracic - slow',null),
+  ('pt-d04-02','day-04',2,'Handstand wrist & shoulder prep','duration',1,null,'300',0,'Daily handstand prep - frequency over intensity','handstand'),
+  ('pt-d04-03','day-04',3,'Easy zone-2 cardio','duration',1,null,'1200-1800',0,'20-30 min walk/cycle - stay lean',null),
+  ('pt-d04-04','day-04',4,'Deep stretch & foam roll','duration',1,null,'600',0,'Hamstrings, hips, chest',null),
 
-  -- Friday — Front Lever + Pull
-  ('pt-fri-01','friday',1,'Tuck front lever','hold',4,null,'8-12',120,null,'frontlever'),
-  ('pt-fri-02','friday',2,'Tuck front lever rows','reps',3,'5-8',null,120,null,'frontlever'),
-  ('pt-fri-03','friday',3,'Pull-ups','reps',3,'5-6',null,120,null,null),
-  ('pt-fri-04','friday',4,'Ring rows','reps',3,'10',null,90,null,null),
-  ('pt-fri-05','friday',5,'Ring face pulls','reps',3,'12',null,60,null,null),
-  ('pt-fri-06','friday',6,'Ring curls','reps',2,'10-12',null,90,null,null),
-  ('pt-fri-07','friday',7,'Dead hangs','hold',2,null,'30-45',90,null,null),
-  ('pt-fri-08','friday',8,'Reverse crunches','reps',3,'15',null,60,null,null),
+  -- Day 5 — Pull + Muscle-up Prep
+  ('pt-d05-01','day-05',1,'Dead hang + scap pulls','hold',2,null,'30',60,'Warm-up',null),
+  ('pt-d05-02','day-05',2,'Pull-ups or negatives','reps',4,'3-6',null,120,'Strict reps if you have them, else slow negatives',null),
+  ('pt-d05-03','day-05',3,'False-grip hang','hold',3,null,'10-20',90,'Builds the muscle-up grip','muscleup'),
+  ('pt-d05-04','day-05',4,'Explosive / chest-to-bar attempts','reps',4,'2-4',null,150,'Pull as high and as fast as you can','muscleup'),
+  ('pt-d05-05','day-05',5,'Tuck front lever hold','hold',3,null,'8-15',120,null,'frontlever'),
+  ('pt-d05-06','day-05',6,'Ring rows','reps',3,'8-12',null,90,null,null),
+  ('pt-d05-07','day-05',7,'Hanging knee raises','reps',3,'8-12',null,90,null,'lsit'),
 
-  -- Saturday — Freestyle + Endurance + Mobility
-  ('pt-sat-01','saturday',1,'Freestyle practice','duration',1,null,'900-1200',0,'15-20 min',null),
-  ('pt-sat-02','saturday',2,'Running','duration',1,null,'1800-2400',0,'30-40 min comfortable',null),
-  ('pt-sat-03','saturday',3,'Mobility','duration',1,null,'600-900',0,'10-15 min',null);
+  -- Day 6 — Push + Handstand
+  ('pt-d06-01','day-06',1,'Wrist & shoulder prep','duration',1,null,'120',30,'Warm-up',null),
+  ('pt-d06-02','day-06',2,'Wall plank (hollow)','hold',2,null,'30-45',60,null,'handstand'),
+  ('pt-d06-03','day-06',3,'Chest-to-wall handstand hold','hold',4,null,'20-45',90,'Ribs in, push tall, point the toes','handstand'),
+  ('pt-d06-04','day-06',4,'Pike push-ups / wall HSPU negatives','reps',3,'5-8',null,120,null,'hspu'),
+  ('pt-d06-05','day-06',5,'Dips','reps',3,'5-8',null,120,'Parallel bar; try rings when stable','ringdips'),
+  ('pt-d06-06','day-06',6,'Push-ups','reps',3,'10-15',null,90,null,null),
+  ('pt-d06-07','day-06',7,'Hollow body hold','hold',3,null,'20-40',60,null,'dragonflag'),
+
+  -- Day 7 — Legs + Conditioning
+  ('pt-d07-01','day-07',1,'Leg swings & ankle prep','duration',1,null,'90',30,'Warm-up',null),
+  ('pt-d07-02','day-07',2,'Squats / jump squats','reps',4,'12-15',null,90,null,null),
+  ('pt-d07-03','day-07',3,'Walking lunges','reps',3,'10 each leg',null,90,null,null),
+  ('pt-d07-04','day-07',4,'Step-ups','reps',3,'10 each leg',null,60,null,null),
+  ('pt-d07-05','day-07',5,'Skipping intervals','duration',1,null,'600',0,'30s on / 30s off x 10',null),
+  ('pt-d07-06','day-07',6,'Easy-moderate run','duration',1,null,'1200-1500',0,'20-25 min',null),
+  ('pt-d07-07','day-07',7,'Side plank','hold',3,null,'20-40 each side',60,null,null),
+
+  -- Day 8 — Active Recovery + Mobility
+  ('pt-d08-01','day-08',1,'Full-body mobility flow','duration',1,null,'900',0,'Slow, controlled',null),
+  ('pt-d08-02','day-08',2,'Handstand wall holds (easy)','hold',3,null,'20-40',60,'Light practice - little and often','handstand'),
+  ('pt-d08-03','day-08',3,'Easy zone-2 cardio','duration',1,null,'1200-1800',0,'20-30 min easy',null),
+  ('pt-d08-04','day-08',4,'Stretch & breathe','duration',1,null,'600',0,null,null),
+
+  -- Day 9 — Skill + Full Body
+  ('pt-d09-01','day-09',1,'Handstand free practice','duration',1,null,'600',0,'Fresh - chase balance','handstand'),
+  ('pt-d09-02','day-09',2,'Tuck front lever hold','hold',3,null,'8-15',120,null,'frontlever'),
+  ('pt-d09-03','day-09',3,'Skin the cat / tuck back lever','reps',3,'3-5',null,90,'Ease slowly into the shoulders','backlever'),
+  ('pt-d09-04','day-09',4,'Ring support + dips','reps',3,'5-8',null,120,null,'ringdips'),
+  ('pt-d09-05','day-09',5,'Pull-ups or rows','reps',3,'5-10',null,120,null,null),
+  ('pt-d09-06','day-09',6,'L-sit (tuck to full)','hold',3,null,'10-20',90,null,'lsit'),
+  ('pt-d09-07','day-09',7,'Dragon flag negatives','reps',3,'3-5',null,90,null,'dragonflag');
+  -- Day 10 — Rest (no exercises)
 
 -- Derive a de-duplicated exercise library from the plan (stable hash ids).
 insert into public.exercise_catalog
@@ -1564,72 +1674,99 @@ order by lower(name), sort
 on conflict (id) do update set
   name = excluded.name, metric = excluded.metric, skill_tag = excluded.skill_tag;
 
+
 -- ===== seed/07_plan_sections.sql =====
 
 -- ============================================================================
 -- seed/07_plan_sections.sql — template sections + exercise→section mapping
--- Source: data/sitecontent.ts SiteDay.groups (Warm-up / Skill / Core …)
--- Must run AFTER seed/06 (which (re)creates plan_template_exercises).
+-- Source: the 10-day DEFAULT_PLAN structure (Warm-up / Skill / Strength / Core).
+-- Must run AFTER seed/06 (which (re)creates plan_template_days + exercises).
 -- Idempotent.
 -- ============================================================================
 
+delete from public.plan_template_sections;
+
 insert into public.plan_template_sections (id, day_key, name, sort) values
-  ('sec-mon-1','monday','Warm-up',1),
-  ('sec-mon-2','monday','Planche Skill',2),
-  ('sec-mon-3','monday','Push Strength',3),
-  ('sec-mon-4','monday','Core Control',4),
+  ('sec-d01-1','day-01','Warm-up',1),
+  ('sec-d01-2','day-01','Pull Strength',2),
+  ('sec-d01-3','day-01','Rows & Arms',3),
+  ('sec-d01-4','day-01','Core',4),
 
-  ('sec-tue-1','tuesday','Warm-up',1),
-  ('sec-tue-2','tuesday','Explosive & Muscle-up',2),
-  ('sec-tue-3','tuesday','Back Strength',3),
-  ('sec-tue-4','tuesday','Core',4),
+  ('sec-d02-1','day-02','Warm-up',1),
+  ('sec-d02-2','day-02','Push Strength',2),
+  ('sec-d02-3','day-02','Dips & Triceps',3),
+  ('sec-d02-4','day-02','Core',4),
 
-  ('sec-wed-1','wednesday','Handstand Balance',1),
-  ('sec-wed-2','wednesday','Leg Strength',2),
-  ('sec-wed-3','wednesday','Core',3),
-  ('sec-wed-4','wednesday','Cardio',4),
+  ('sec-d03-1','day-03','Warm-up',1),
+  ('sec-d03-2','day-03','Leg Strength',2),
+  ('sec-d03-3','day-03','Core',3),
 
-  ('sec-thu-1','thursday','Planche Skill',1),
-  ('sec-thu-2','thursday','Push Strength',2),
-  ('sec-thu-3','thursday','Ring Stability',3),
-  ('sec-thu-4','thursday','Core',4),
+  ('sec-d04-1','day-04','Mobility & Prep',1),
+  ('sec-d04-2','day-04','Light Cardio',2),
+  ('sec-d04-3','day-04','Cooldown',3),
 
-  ('sec-fri-1','friday','Front Lever',1),
-  ('sec-fri-2','friday','Back Strength',2),
-  ('sec-fri-3','friday','Scapular Control',3),
-  ('sec-fri-4','friday','Core',4),
+  ('sec-d05-1','day-05','Warm-up',1),
+  ('sec-d05-2','day-05','Pull Strength',2),
+  ('sec-d05-3','day-05','Muscle-up Prep',3),
+  ('sec-d05-4','day-05','Lever & Core',4),
 
-  ('sec-sat-1','saturday','Freestyle',1),
-  ('sec-sat-2','saturday','Endurance',2),
-  ('sec-sat-3','saturday','Mobility',3)
+  ('sec-d06-1','day-06','Warm-up',1),
+  ('sec-d06-2','day-06','Handstand',2),
+  ('sec-d06-3','day-06','Push Strength',3),
+  ('sec-d06-4','day-06','Core',4),
+
+  ('sec-d07-1','day-07','Warm-up',1),
+  ('sec-d07-2','day-07','Leg Strength',2),
+  ('sec-d07-3','day-07','Conditioning',3),
+  ('sec-d07-4','day-07','Core',4),
+
+  ('sec-d08-1','day-08','Mobility & Skill',1),
+  ('sec-d08-2','day-08','Light Cardio',2),
+  ('sec-d08-3','day-08','Cooldown',3),
+
+  ('sec-d09-1','day-09','Skill Practice',1),
+  ('sec-d09-2','day-09','Strength',2),
+  ('sec-d09-3','day-09','Core',3)
 on conflict (id) do update set day_key = excluded.day_key, name = excluded.name, sort = excluded.sort;
 
 -- Assign each template exercise to its section.
-update public.plan_template_exercises set section_id = 'sec-mon-1' where id in ('pt-mon-01','pt-mon-02','pt-mon-03','pt-mon-04');
-update public.plan_template_exercises set section_id = 'sec-mon-2' where id in ('pt-mon-05','pt-mon-06','pt-mon-07');
-update public.plan_template_exercises set section_id = 'sec-mon-3' where id in ('pt-mon-08','pt-mon-09','pt-mon-10');
-update public.plan_template_exercises set section_id = 'sec-mon-4' where id in ('pt-mon-11');
+update public.plan_template_exercises set section_id = 'sec-d01-1' where id in ('pt-d01-01','pt-d01-02');
+update public.plan_template_exercises set section_id = 'sec-d01-2' where id in ('pt-d01-03','pt-d01-04');
+update public.plan_template_exercises set section_id = 'sec-d01-3' where id in ('pt-d01-05','pt-d01-06','pt-d01-08');
+update public.plan_template_exercises set section_id = 'sec-d01-4' where id in ('pt-d01-07');
 
-update public.plan_template_exercises set section_id = 'sec-tue-1' where id in ('pt-tue-01','pt-tue-02');
-update public.plan_template_exercises set section_id = 'sec-tue-2' where id in ('pt-tue-03','pt-tue-04','pt-tue-05');
-update public.plan_template_exercises set section_id = 'sec-tue-3' where id in ('pt-tue-06','pt-tue-07','pt-tue-08');
-update public.plan_template_exercises set section_id = 'sec-tue-4' where id in ('pt-tue-09');
+update public.plan_template_exercises set section_id = 'sec-d02-1' where id in ('pt-d02-01');
+update public.plan_template_exercises set section_id = 'sec-d02-2' where id in ('pt-d02-02','pt-d02-03','pt-d02-04');
+update public.plan_template_exercises set section_id = 'sec-d02-3' where id in ('pt-d02-05','pt-d02-06','pt-d02-07');
+update public.plan_template_exercises set section_id = 'sec-d02-4' where id in ('pt-d02-08');
 
-update public.plan_template_exercises set section_id = 'sec-wed-1' where id in ('pt-wed-01','pt-wed-02','pt-wed-03','pt-wed-04');
-update public.plan_template_exercises set section_id = 'sec-wed-2' where id in ('pt-wed-05','pt-wed-06','pt-wed-07');
-update public.plan_template_exercises set section_id = 'sec-wed-3' where id in ('pt-wed-08');
-update public.plan_template_exercises set section_id = 'sec-wed-4' where id in ('pt-wed-09');
+update public.plan_template_exercises set section_id = 'sec-d03-1' where id in ('pt-d03-01');
+update public.plan_template_exercises set section_id = 'sec-d03-2' where id in ('pt-d03-02','pt-d03-03','pt-d03-04','pt-d03-05','pt-d03-06');
+update public.plan_template_exercises set section_id = 'sec-d03-3' where id in ('pt-d03-07','pt-d03-08');
 
-update public.plan_template_exercises set section_id = 'sec-thu-1' where id in ('pt-thu-01','pt-thu-02');
-update public.plan_template_exercises set section_id = 'sec-thu-2' where id in ('pt-thu-03','pt-thu-04');
-update public.plan_template_exercises set section_id = 'sec-thu-3' where id in ('pt-thu-05','pt-thu-06');
-update public.plan_template_exercises set section_id = 'sec-thu-4' where id in ('pt-thu-07');
+update public.plan_template_exercises set section_id = 'sec-d04-1' where id in ('pt-d04-01','pt-d04-02');
+update public.plan_template_exercises set section_id = 'sec-d04-2' where id in ('pt-d04-03');
+update public.plan_template_exercises set section_id = 'sec-d04-3' where id in ('pt-d04-04');
 
-update public.plan_template_exercises set section_id = 'sec-fri-1' where id in ('pt-fri-01','pt-fri-02');
-update public.plan_template_exercises set section_id = 'sec-fri-2' where id in ('pt-fri-03','pt-fri-04','pt-fri-06');
-update public.plan_template_exercises set section_id = 'sec-fri-3' where id in ('pt-fri-05','pt-fri-07');
-update public.plan_template_exercises set section_id = 'sec-fri-4' where id in ('pt-fri-08');
+update public.plan_template_exercises set section_id = 'sec-d05-1' where id in ('pt-d05-01');
+update public.plan_template_exercises set section_id = 'sec-d05-2' where id in ('pt-d05-02');
+update public.plan_template_exercises set section_id = 'sec-d05-3' where id in ('pt-d05-03','pt-d05-04');
+update public.plan_template_exercises set section_id = 'sec-d05-4' where id in ('pt-d05-05','pt-d05-06','pt-d05-07');
 
-update public.plan_template_exercises set section_id = 'sec-sat-1' where id in ('pt-sat-01');
-update public.plan_template_exercises set section_id = 'sec-sat-2' where id in ('pt-sat-02');
-update public.plan_template_exercises set section_id = 'sec-sat-3' where id in ('pt-sat-03');
+update public.plan_template_exercises set section_id = 'sec-d06-1' where id in ('pt-d06-01');
+update public.plan_template_exercises set section_id = 'sec-d06-2' where id in ('pt-d06-02','pt-d06-03');
+update public.plan_template_exercises set section_id = 'sec-d06-3' where id in ('pt-d06-04','pt-d06-05','pt-d06-06');
+update public.plan_template_exercises set section_id = 'sec-d06-4' where id in ('pt-d06-07');
+
+update public.plan_template_exercises set section_id = 'sec-d07-1' where id in ('pt-d07-01');
+update public.plan_template_exercises set section_id = 'sec-d07-2' where id in ('pt-d07-02','pt-d07-03','pt-d07-04');
+update public.plan_template_exercises set section_id = 'sec-d07-3' where id in ('pt-d07-05','pt-d07-06');
+update public.plan_template_exercises set section_id = 'sec-d07-4' where id in ('pt-d07-07');
+
+update public.plan_template_exercises set section_id = 'sec-d08-1' where id in ('pt-d08-01','pt-d08-02');
+update public.plan_template_exercises set section_id = 'sec-d08-2' where id in ('pt-d08-03');
+update public.plan_template_exercises set section_id = 'sec-d08-3' where id in ('pt-d08-04');
+
+update public.plan_template_exercises set section_id = 'sec-d09-1' where id in ('pt-d09-01','pt-d09-02','pt-d09-03');
+update public.plan_template_exercises set section_id = 'sec-d09-2' where id in ('pt-d09-04','pt-d09-05');
+update public.plan_template_exercises set section_id = 'sec-d09-3' where id in ('pt-d09-06','pt-d09-07');
