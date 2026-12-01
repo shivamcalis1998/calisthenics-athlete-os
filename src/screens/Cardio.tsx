@@ -27,7 +27,7 @@ export default function Cardio() {
   const [runs, setRuns] = useState<Run[]>(c0?.runs ?? [])
   const [skips, setSkips] = useState<Skip[]>(c0?.skips ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('cardio'))
-  const [form, setForm] = useState({ type: 'run', date: todayISO(), km: '', min: '' })
+  const [form, setForm] = useState({ type: 'run', date: todayISO(), km: '', min: '', skips: '' })
 
   const load = useCallback(async () => {
     try {
@@ -48,8 +48,8 @@ export default function Cardio() {
   const endPct = Math.min(100, Math.round((longest / 12) * 100))
 
   const list = [
-    ...runs.map((r) => ({ id: r.id, kind: 'run' as const, date: r.date, km: r.distanceKm, min: r.durationMin })),
-    ...skips.map((s) => ({ id: s.id, kind: 'skip' as const, date: s.date, km: 0, min: s.durationMin })),
+    ...runs.map((r) => ({ id: r.id, kind: 'run' as const, date: r.date, km: r.distanceKm, min: r.durationMin, count: 0 })),
+    ...skips.map((s) => ({ id: s.id, kind: 'skip' as const, date: s.date, km: 0, min: s.durationMin, count: s.skips })),
   ].sort((a, b) => b.date.localeCompare(a.date))
 
   const addRun = async (date: string, km: number, min: number) => {
@@ -58,10 +58,10 @@ export default function Cardio() {
     try { const res = await api.addRun({ date, distanceKm: km, durationMin: min }); setRuns((r) => r.map((x) => (x.id === opt.id ? { ...x, id: res.id } : x))) }
     catch { setRuns((r) => r.filter((x) => x.id !== opt.id)); toast.error('Save failed') }
   }
-  const addSkip = async (date: string, min: number) => {
-    const opt: Skip = { id: `tmp-${Date.now()}`, date, skips: 0, durationMin: min, rounds: 1, restSeconds: 0 }
+  const addSkip = async (date: string, count: number, min: number) => {
+    const opt: Skip = { id: `tmp-${Date.now()}`, date, skips: count, durationMin: min, rounds: 1, restSeconds: 0 }
     setSkips((s) => { const next = [opt, ...s]; cacheSet('cardio', { runs, skips: next }); return next })
-    try { const res = await api.addSkip({ date, skips: 0, durationMin: min, rounds: 1, restSeconds: 0 }); setSkips((s) => s.map((x) => (x.id === opt.id ? { ...x, id: res.id } : x))) }
+    try { const res = await api.addSkip({ date, skips: count, durationMin: min, rounds: 1, restSeconds: 0 }); setSkips((s) => s.map((x) => (x.id === opt.id ? { ...x, id: res.id } : x))) }
     catch { setSkips((s) => s.filter((x) => x.id !== opt.id)); toast.error('Save failed') }
   }
   const del = async (kind: 'run' | 'skip', id: string) => {
@@ -72,10 +72,16 @@ export default function Cardio() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const min = Number(form.min)
-    if (!min || min <= 0) return toast.error('Enter minutes')
-    if (form.type === 'run') { const km = Number(form.km); if (!km || km <= 0) return toast.error('Enter distance'); void addRun(form.date, km, min) }
-    else void addSkip(form.date, min)
-    setForm({ ...form, km: '', min: '' })
+    if (form.type === 'run') {
+      if (!min || min <= 0) return toast.error('Enter minutes')
+      const km = Number(form.km); if (!km || km <= 0) return toast.error('Enter distance')
+      void addRun(form.date, km, min)
+    } else {
+      const count = Number(form.skips)
+      if ((!count || count <= 0) && (!min || min <= 0)) return toast.error('Enter skips or minutes')
+      void addSkip(form.date, count || 0, min || 0)
+    }
+    setForm({ ...form, km: '', min: '', skips: '' })
     toast.success('Session saved')
   }
 
@@ -106,8 +112,10 @@ export default function Cardio() {
           <form onSubmit={submit} className="mt-4 grid grid-cols-2 gap-3">
             <Field label="Type"><Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}><option value="run">Running</option><option value="skip">Skipping</option></Select></Field>
             <Field label="Date"><Input type="date" max={todayISO()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-            {form.type === 'run' && <Field label="Distance (km)"><Input type="number" step="any" min={0} value={form.km} onChange={(e) => setForm({ ...form, km: e.target.value })} placeholder="e.g. 5" /></Field>}
-            <Field label="Minutes" className={form.type === 'run' ? '' : 'col-span-2'}><Input type="number" step="any" min={1} value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} placeholder="e.g. 30" /></Field>
+            {form.type === 'run'
+              ? <Field label="Distance (km)"><Input type="number" step="any" min={0} value={form.km} onChange={(e) => setForm({ ...form, km: e.target.value })} placeholder="e.g. 5" /></Field>
+              : <Field label="Skips (count)"><Input type="number" min={0} value={form.skips} onChange={(e) => setForm({ ...form, skips: e.target.value })} placeholder="e.g. 300" /></Field>}
+            <Field label="Minutes"><Input type="number" step="any" min={0} value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} placeholder="e.g. 10" /></Field>
             <Button type="submit" variant="primary" icon="Plus" className="col-span-2">Save session</Button>
           </form>
         </Card>
@@ -129,8 +137,12 @@ export default function Cardio() {
                 <li key={r.id} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
                   <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${r.kind === 'run' ? 'bg-lime/10 text-lime' : 'bg-sky-500/10 text-sky-300'}`}>{r.kind === 'run' ? <Icons.Footprints size={16} /> : <Icons.Activity size={16} />}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-white">{r.km ? `${r.km} km` : 'Skipping'} · {r.min} min</div>
-                    <div className="text-[11px] text-muted">{dayLabel(r.date)}{r.km ? ` · ${pc(r.min / r.km)}` : ''}</div>
+                    <div className="text-sm font-medium text-white">
+                      {r.kind === 'run'
+                        ? `${r.km} km${r.min ? ` · ${r.min} min` : ''}`
+                        : `${r.count ? `${r.count} skips` : 'Skipping'}${r.min ? ` · ${r.min} min` : ''}`}
+                    </div>
+                    <div className="text-[11px] text-muted">{dayLabel(r.date)}{r.kind === 'run' && r.km ? ` · ${pc(r.min / r.km)}` : ''}</div>
                   </div>
                   <button onClick={() => del(r.kind, r.id)} aria-label="Delete session" className="rounded-lg p-1.5 text-muted hover:text-red-300"><Icons.Trash2 size={15} /></button>
                 </li>

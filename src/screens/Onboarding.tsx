@@ -65,7 +65,10 @@ export default function Onboarding() {
       runKm,
       runMin,
       skipMax: num('skipMax'),
+      skipMin: num('skipMin'),
     }
+    const skipCount = num('skipMax')
+    const skipMinVal = num('skipMin')
     const runningStr = runKm != null && runMin != null ? `${runKm} km in ${runMin} min` : ''
     setSaving(true)
     completeOnboarding(data) // instant in-memory state for the UI
@@ -95,12 +98,15 @@ export default function Onboarding() {
         ['m-shoulders', data.shoulders], ['m-arms', data.arms], ['m-thighs', data.thighs],
         ['m-pullups', data.pullUps], ['m-dips', data.dips], ['m-pushups', data.pushUps],
         ['m-squats', data.squats], ['m-lsit', data.lSitSeconds], ['m-wallhs', data.wallHandstandSeconds],
-        ['m-skip', data.skipMax],
       ]
       await Promise.all([
         ...base.filter(([, v]) => v != null && !Number.isNaN(v)).map(([id, v]) => api.addMetricEntry({ metricId: id, date: today, value: v as number })),
         // Log the baseline run so it appears in Cardio (flexible distance + time).
         ...(runKm != null && runMin != null ? [api.addRun({ date: today, distanceKm: runKm, durationMin: runMin })] : []),
+        // Log baseline skipping (count + optional minutes) into the skips table.
+        ...((skipCount != null && skipCount > 0) || (skipMinVal != null && skipMinVal > 0)
+          ? [api.addSkip({ date: today, skips: skipCount ?? 0, durationMin: skipMinVal ?? 0, rounds: 1, restSeconds: 0 })]
+          : []),
       ])
       cacheClear() // force the dashboard & other screens to fetch the fresh data
     } catch {
@@ -190,9 +196,10 @@ export default function Onboarding() {
               <>
                 <p className="text-xs text-muted">Your best recent run — any distance and the time it took (optional).</p>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Distance (km)"><Input type="number" step="0.1" min={0} value={form.runKm ?? ''} onChange={(e) => set('runKm', e.target.value)} placeholder="e.g. 5" autoFocus /></Field>
-                  <Field label="Time (min)"><Input type="number" step="0.1" min={0} value={form.runMin ?? ''} onChange={(e) => set('runMin', e.target.value)} placeholder="e.g. 28" /></Field>
-                  <Field label="Skipping (max unbroken)" className="col-span-2"><Input type="number" value={form.skipMax ?? ''} onChange={(e) => set('skipMax', e.target.value)} placeholder="skips" /></Field>
+                  <Field label="Run distance (km)"><Input type="number" step="0.1" min={0} value={form.runKm ?? ''} onChange={(e) => set('runKm', e.target.value)} placeholder="e.g. 5" autoFocus /></Field>
+                  <Field label="Run time (min)"><Input type="number" step="0.1" min={0} value={form.runMin ?? ''} onChange={(e) => set('runMin', e.target.value)} placeholder="e.g. 28" /></Field>
+                  <Field label="Skipping (count)"><Input type="number" min={0} value={form.skipMax ?? ''} onChange={(e) => set('skipMax', e.target.value)} placeholder="e.g. 300" /></Field>
+                  <Field label="Skipping time (min)"><Input type="number" step="0.1" min={0} value={form.skipMin ?? ''} onChange={(e) => set('skipMin', e.target.value)} placeholder="e.g. 10" /></Field>
                 </div>
               </>
             )}
@@ -204,7 +211,7 @@ export default function Onboarding() {
                 <ReviewRow label="Height / Weight" value={[form.heightCm && `${form.heightCm} cm`, form.weightKg && `${form.weightKg} kg`].filter(Boolean).join(' · ')} />
                 <ReviewRow label="Pull-ups / Dips / Push-ups" value={[form.pullUps, form.dips, form.pushUps].filter((x) => x).join(' / ') || '—'} />
                 <ReviewRow label="L-sit / Handstand" value={[form.lSitSeconds && `${form.lSitSeconds}s`, form.wallHandstandSeconds && `${form.wallHandstandSeconds}s`].filter(Boolean).join(' · ') || '—'} />
-                <ReviewRow label="Running / Skipping" value={[form.runKm && form.runMin && `${form.runKm} km in ${form.runMin} min`, form.skipMax && `${form.skipMax} skips`].filter(Boolean).join(' · ') || '—'} />
+                <ReviewRow label="Running / Skipping" value={[form.runKm && form.runMin && `${form.runKm} km in ${form.runMin} min`, (form.skipMax || form.skipMin) && `${form.skipMax || 0} skips${form.skipMin ? ` / ${form.skipMin} min` : ''}`].filter(Boolean).join(' · ') || '—'} />
                 <p className="rounded-xl bg-lime/5 p-3 text-xs text-lime">Looks good! We'll save these as your starting point so every chart begins with real data.</p>
               </div>
             )}

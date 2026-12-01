@@ -35,25 +35,31 @@ interface MDef { id: string; label: string; unit: string }
 interface MEntry { id: string; metricId: string; date: string; value: number }
 interface PDay { key: string; isRest: boolean; sets: number }
 interface RunRow { id: string; date: string; distanceKm: number; durationMin: number }
-const RUN_METRIC_IDS = ['m-run1k', 'm-run5k', 'm-run10k']
+interface SkipRow { id: string; date: string; skips: number; durationMin: number }
+// Running + skipping are logged as cardio (km/count + min), not single-value metrics.
+const HIDDEN_METRIC_IDS = ['m-run1k', 'm-run5k', 'm-run10k', 'm-skip']
 const pace = (min: number, km: number) => (km ? `${Math.floor(min / km)}:${('0' + Math.round(((min / km) % 1) * 60)).slice(-2)} /km` : '—')
 
 export default function Progress() {
-  type PCache = { defs: MDef[]; entries: MEntry[]; days: PDay[]; week: { completedDays: Record<string, boolean> } | null; runs: RunRow[] }
+  type PCache = { defs: MDef[]; entries: MEntry[]; days: PDay[]; week: { completedDays: Record<string, boolean> } | null; runs: RunRow[]; skips: SkipRow[] }
   const c0 = cacheGet<PCache>('progress')
   const [defs, setDefs] = useState<MDef[]>(c0?.defs ?? [])
   const [entries, setEntries] = useState<MEntry[]>(c0?.entries ?? [])
   const [days, setDays] = useState<PDay[]>(c0?.days ?? [])
   const [week, setWeek] = useState<{ completedDays: Record<string, boolean> } | null>(c0?.week ?? null)
   const [runs, setRuns] = useState<RunRow[]>(c0?.runs ?? [])
+  const [skips, setSkips] = useState<SkipRow[]>(c0?.skips ?? [])
   const [sel, setSel] = useState('m-pullups')
   const [range, setRange] = useState<string>('12W')
   const [formMetric, setFormMetric] = useState('m-pullups')
   const [value, setValue] = useState('')
   const [date, setDate] = useState(todayISO())
+  const [cardioType, setCardioType] = useState<'run' | 'skip'>('run')
   const [runKm, setRunKm] = useState('')
   const [runMin, setRunMin] = useState('')
-  const [runDate, setRunDate] = useState(todayISO())
+  const [skipCount, setSkipCount] = useState('')
+  const [skipMin, setSkipMin] = useState('')
+  const [cardioDate, setCardioDate] = useState(todayISO())
   const [loading, setLoading] = useState(() => !cacheHas('progress'))
 
   const refreshEntries = useCallback(async () => {
@@ -70,17 +76,18 @@ export default function Progress() {
       // Catalog (built-in) metrics + the user's custom per-exercise metrics
       // (boot.metrics = user_metric_defs) so auto-tracked exercises show here.
       // Hide the fixed per-distance run metrics — running is logged as km + min.
-      const catDefs = ((cat.metrics ?? []) as MDef[]).filter((d) => !RUN_METRIC_IDS.includes(d.id))
+      const catDefs = ((cat.metrics ?? []) as MDef[]).filter((d) => !HIDDEN_METRIC_IDS.includes(d.id))
       const seen = new Set(catDefs.map((d) => d.id))
-      const customDefs = ((boot.metrics ?? []) as MDef[]).filter((d) => !seen.has(d.id) && !RUN_METRIC_IDS.includes(d.id))
+      const customDefs = ((boot.metrics ?? []) as MDef[]).filter((d) => !seen.has(d.id) && !HIDDEN_METRIC_IDS.includes(d.id))
       const bundle: PCache = {
         defs: [...catDefs, ...customDefs],
         entries: (boot.metricEntries ?? []) as MEntry[],
         days: ((boot.plan ?? []) as any[]).map((d) => ({ key: d.key, isRest: d.isRest, sets: (d.sections ?? []).reduce((a: number, s: any) => a + (s.exercises ?? []).reduce((x: number, e: any) => x + (e.sets || 0), 0), 0) })),
         week: (() => { const wk = (boot.programme ?? []).find((w: any) => w.week === (boot.currentWeek ?? 1)); return wk ? { completedDays: wk.completedDays ?? {} } : { completedDays: {} } })(),
         runs: (cardio.runs ?? []) as RunRow[],
+        skips: (cardio.skips ?? []) as SkipRow[],
       }
-      setDefs(bundle.defs); setEntries(bundle.entries); setDays(bundle.days); setWeek(bundle.week); setRuns(bundle.runs)
+      setDefs(bundle.defs); setEntries(bundle.entries); setDays(bundle.days); setWeek(bundle.week); setRuns(bundle.runs); setSkips(bundle.skips)
       cacheSet('progress', bundle)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Failed to load progress')
@@ -120,17 +127,29 @@ export default function Progress() {
     catch (e) { toast.error(e instanceof Error ? e.message : 'Delete failed') }
   }
 
-  const logRun = async () => {
-    const km = Number(runKm), min = Number(runMin)
-    if (!km || km <= 0) return toast.error('Enter distance (km)')
-    if (!min || min <= 0) return toast.error('Enter time (min)')
-    try {
-      const res = await api.addRun({ date: runDate, distanceKm: km, durationMin: min })
-      const next = [{ id: res.id, date: runDate, distanceKm: km, durationMin: min }, ...runs]
-      setRuns(next)
-      const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, runs: next })
-      setRunKm(''); setRunMin(''); toast.success('Run saved')
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'Save failed') }
+  const logCardio = async () => {
+    if (cardioType === 'run') {
+      const km = Number(runKm), min = Number(runMin)
+      if (!km || km <= 0) return toast.error('Enter distance (km)')
+      if (!min || min <= 0) return toast.error('Enter time (min)')
+      try {
+        const res = await api.addRun({ date: cardioDate, distanceKm: km, durationMin: min })
+        const next = [{ id: res.id, date: cardioDate, distanceKm: km, durationMin: min }, ...runs]
+        setRuns(next)
+        const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, runs: next })
+        setRunKm(''); setRunMin(''); toast.success('Run saved')
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Save failed') }
+    } else {
+      const count = Number(skipCount), min = Number(skipMin)
+      if ((!count || count <= 0) && (!min || min <= 0)) return toast.error('Enter skips or minutes')
+      try {
+        const res = await api.addSkip({ date: cardioDate, skips: count || 0, durationMin: min || 0, rounds: 1, restSeconds: 0 })
+        const next = [{ id: res.id, date: cardioDate, skips: count || 0, durationMin: min || 0 }, ...skips]
+        setSkips(next)
+        const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, skips: next })
+        setSkipCount(''); setSkipMin(''); toast.success('Skipping saved')
+      } catch (e) { toast.error(e instanceof Error ? e.message : 'Save failed') }
+    }
   }
   const delRun = async (id: string) => {
     const next = runs.filter((r) => r.id !== id)
@@ -138,7 +157,16 @@ export default function Progress() {
     const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, runs: next })
     try { await api.deleteCardio('run', id) } catch { toast.error('Delete failed'); void load() }
   }
-  const sortedRuns = [...runs].sort((a, b) => b.date.localeCompare(a.date))
+  const delSkip = async (id: string) => {
+    const next = skips.filter((s) => s.id !== id)
+    setSkips(next)
+    const c = cacheGet<PCache>('progress'); if (c) cacheSet('progress', { ...c, skips: next })
+    try { await api.deleteCardio('skip', id) } catch { toast.error('Delete failed'); void load() }
+  }
+  const cardioList = [
+    ...runs.map((r) => ({ id: r.id, kind: 'run' as const, date: r.date, main: `${r.distanceKm} km · ${r.durationMin} min`, sub: pace(r.durationMin, r.distanceKm) })),
+    ...skips.map((s) => ({ id: s.id, kind: 'skip' as const, date: s.date, main: `${s.skips ? `${s.skips} skips` : 'Skipping'}${s.durationMin ? ` · ${s.durationMin} min` : ''}`, sub: 'skipping' })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
 
   const stripDisp = (x: typeof STRIP[number]) => {
     const v = latest(x.id)
@@ -187,26 +215,36 @@ export default function Progress() {
 
       <div className="pgrid">
         <section className="card">
-          <h3>Running<small>distance · time · pace</small></h3>
-          {sortedRuns.length ? (
+          <h3>Cardio<small>running · skipping</small></h3>
+          {cardioList.length ? (
             <ul className="hl rh">
-              {sortedRuns.slice(0, 8).map((r) => (
+              {cardioList.slice(0, 8).map((r) => (
                 <li key={r.id}>
                   <span>{formatShortDate(r.date)}</span>
-                  <b>{r.distanceKm} km · {r.durationMin} min · {pace(r.durationMin, r.distanceKm)}</b>
-                  <button onClick={() => void delRun(r.id)} aria-label="Delete run"><Ic name="trash" /></button>
+                  <b>{r.main}{r.kind === 'run' ? ` · ${r.sub}` : ''}</b>
+                  <button onClick={() => void (r.kind === 'run' ? delRun(r.id) : delSkip(r.id))} aria-label="Delete session"><Ic name="trash" /></button>
                 </li>
               ))}
             </ul>
-          ) : <p className="empty">No runs yet. Add one — any distance and the time it took.</p>}
+          ) : <p className="empty">No cardio yet. Add a run or a skipping session.</p>}
         </section>
         <section className="card pfm">
-          <h3>Add a run</h3>
-          <form onSubmit={(e) => { e.preventDefault(); void logRun() }}>
-            <label>Distance (km)<input className="fld" type="number" step="any" min={0} value={runKm} onChange={(e) => setRunKm(e.target.value)} placeholder="e.g. 5" required /></label>
-            <label>Time (min)<input className="fld" type="number" step="any" min={0} value={runMin} onChange={(e) => setRunMin(e.target.value)} placeholder="e.g. 28" required /></label>
-            <label>Date<input className="fld" type="date" value={runDate} max={todayISO()} onChange={(e) => setRunDate(e.target.value)} required /></label>
-            <button className="go">Add run <i /></button>
+          <h3>Add cardio</h3>
+          <form onSubmit={(e) => { e.preventDefault(); void logCardio() }}>
+            <label>Type<select className="fld" value={cardioType} onChange={(e) => setCardioType(e.target.value as 'run' | 'skip')}><option value="run">Running</option><option value="skip">Skipping</option></select></label>
+            {cardioType === 'run' ? (
+              <>
+                <label>Distance (km)<input className="fld" type="number" step="any" min={0} value={runKm} onChange={(e) => setRunKm(e.target.value)} placeholder="e.g. 5" /></label>
+                <label>Time (min)<input className="fld" type="number" step="any" min={0} value={runMin} onChange={(e) => setRunMin(e.target.value)} placeholder="e.g. 28" /></label>
+              </>
+            ) : (
+              <>
+                <label>Skips (count)<input className="fld" type="number" min={0} value={skipCount} onChange={(e) => setSkipCount(e.target.value)} placeholder="e.g. 300" /></label>
+                <label>Time (min)<input className="fld" type="number" step="any" min={0} value={skipMin} onChange={(e) => setSkipMin(e.target.value)} placeholder="e.g. 10" /></label>
+              </>
+            )}
+            <label>Date<input className="fld" type="date" value={cardioDate} max={todayISO()} onChange={(e) => setCardioDate(e.target.value)} required /></label>
+            <button className="go">Add {cardioType === 'run' ? 'run' : 'skipping'} <i /></button>
           </form>
         </section>
       </div>

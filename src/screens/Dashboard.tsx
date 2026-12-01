@@ -99,6 +99,7 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const [recEntries, setRecEntries] = useState<RecEntry[]>(() => cacheGet<RecEntry[]>('dash-rec') ?? [])
   const [runsState, setRunsState] = useState<{ date: string; distanceKm: number; durationMin: number }[]>(() => cacheGet('dash-runs') ?? [])
+  const [skipsState, setSkipsState] = useState<{ date: string; skips: number; durationMin: number }[]>(() => cacheGet('dash-skips') ?? [])
 
   useEffect(() => {
     let alive = true
@@ -115,7 +116,10 @@ export default function Dashboard() {
       } catch { /* ignore */ }
       try {
         const cardio = await api.getCardio()
-        if (alive) { const rs = (cardio.runs ?? []) as { date: string; distanceKm: number; durationMin: number }[]; setRunsState(rs); cacheSet('dash-runs', rs) }
+        if (alive) {
+          const rs = (cardio.runs ?? []) as { date: string; distanceKm: number; durationMin: number }[]; setRunsState(rs); cacheSet('dash-runs', rs)
+          const sk = (cardio.skips ?? []) as { date: string; skips: number; durationMin: number }[]; setSkipsState(sk); cacheSet('dash-skips', sk)
+        }
       } catch { /* ignore */ }
     })()
     return () => { alive = false }
@@ -144,6 +148,11 @@ export default function Dashboard() {
   const running = latestRun
     ? `${latestRun.distanceKm} km · ${latestRun.durationMin}m`
     : (state.profile.baselines.running || '').split(' ').slice(0, 2).join(' ')
+  // Skipping = latest logged skip session (count or minutes).
+  const latestSkip = [...skipsState].sort((a, b) => b.date.localeCompare(a.date))[0]
+  const skipping = latestSkip
+    ? (latestSkip.skips ? `${latestSkip.skips}` : latestSkip.durationMin ? `${latestSkip.durationMin}m` : '—')
+    : '—'
   const statTiles = [
     { icon: 'Scale' as const, value: `${stat('m-weight', String(state.profile.weightKg))} kg`, label: 'Weight' },
     { icon: 'ArrowUp' as const, value: stat('m-pullups', state.profile.baselines.pullUps) || '—', label: 'Pull-ups' },
@@ -152,6 +161,7 @@ export default function Dashboard() {
     { icon: 'Minus' as const, value: secStat('m-lsit', state.profile.baselines.lSitSeconds), label: 'L-Sit' },
     { icon: 'MoveVertical' as const, value: secStat('m-wallhs', state.profile.baselines.wallHandstandSeconds), label: 'Handstand' },
     { icon: 'Footprints' as const, value: running || '—', label: 'Running' },
+    { icon: 'SkipForward' as const, value: skipping, label: 'Skipping' },
     { icon: 'Trophy' as const, value: `${state.workoutLogs.length}`, label: 'Sessions' },
   ]
 
@@ -263,7 +273,7 @@ export default function Dashboard() {
 
       {/* ===================== STAT TILES ===================== */}
       <motion.section
-        className="relative z-[2] grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8"
+        className="relative z-[2] grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9"
         initial="hidden"
         animate="show"
         variants={{ hidden: {}, show: { transition: { staggerChildren: 0.05, delayChildren: 0.05 } } }}

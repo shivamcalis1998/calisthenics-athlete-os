@@ -51,6 +51,7 @@ export interface OnboardingData {
   runKm?: number
   runMin?: number
   skipMax?: number
+  skipMin?: number
 }
 
 interface Actions {
