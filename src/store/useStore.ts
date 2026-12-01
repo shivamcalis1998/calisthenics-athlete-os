@@ -48,6 +48,8 @@ export interface OnboardingData {
   // endurance
   run5kMin?: number
   run10kMin?: number
+  runKm?: number
+  runMin?: number
   skipMax?: number
 }
 
@@ -212,11 +214,13 @@ export const useStore = create<Store>()(
                 lSitSeconds: data.lSitSeconds ?? s.profile.baselines.lSitSeconds,
                 wallHandstandSeconds: data.wallHandstandSeconds ?? s.profile.baselines.wallHandstandSeconds,
                 running:
-                  data.run10kMin != null
-                    ? `10 km in ${data.run10kMin} min`
-                    : data.run5kMin != null
-                      ? `5 km in ${data.run5kMin} min`
-                      : s.profile.baselines.running,
+                  data.runKm != null && data.runMin != null
+                    ? `${data.runKm} km in ${data.runMin} min`
+                    : data.run10kMin != null
+                      ? `10 km in ${data.run10kMin} min`
+                      : data.run5kMin != null
+                        ? `5 km in ${data.run5kMin} min`
+                        : s.profile.baselines.running,
               },
             },
           }

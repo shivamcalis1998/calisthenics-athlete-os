@@ -6,6 +6,7 @@ import { User, Ruler, Dumbbell, Sparkles, Footprints, CheckCircle2, ChevronRight
 import { useStore, type OnboardingData } from '@/store/useStore'
 import { useAuth } from '@/store/useAuth'
 import { api } from '@/lib/api/client'
+import { cacheClear } from '@/lib/cache'
 import { Button, Input, Field } from '@/components/ui'
 import { toast } from '@/components/Toast'
 
@@ -25,6 +26,7 @@ export default function Onboarding() {
   const completeOnboarding = useStore((s) => s.completeOnboarding)
   const router = useRouter()
   const [step, setStep] = useState(0)
+  const [saving, setSaving] = useState(false)
   const [form, setForm] = useState<Form>({ name: user?.name ?? '' })
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
@@ -40,7 +42,10 @@ export default function Onboarding() {
     return true
   }
 
-  const finish = () => {
+  const finish = async () => {
+    if (saving) return
+    const runKm = num('runKm')
+    const runMin = num('runMin')
     const data: OnboardingData = {
       name: form.name.trim(),
       age: num('age'),
@@ -57,43 +62,52 @@ export default function Onboarding() {
       squats: num('squats'),
       lSitSeconds: num('lSitSeconds'),
       wallHandstandSeconds: num('wallHandstandSeconds'),
-      run5kMin: num('run5kMin'),
-      run10kMin: num('run10kMin'),
+      runKm,
+      runMin,
       skipMax: num('skipMax'),
     }
+    const runningStr = runKm != null && runMin != null ? `${runKm} km in ${runMin} min` : ''
+    setSaving(true)
     completeOnboarding(data) // instant in-memory state for the UI
+    // Persist to the backend (seed the account, save profile + baselines) BEFORE
+    // navigating, so the dashboard loads the real values rather than the seeded
+    // defaults (otherwise its own lazy provision+bootstrap races and caches them).
+    try {
+      await api.provision()
+      await api.saveProfile(
+        {
+          name: data.name, age: data.age, heightCm: data.heightCm, weightKg: data.weightKg,
+          baselines: {
+            pullUps: data.pullUps != null ? String(data.pullUps) : '',
+            dips: data.dips != null ? String(data.dips) : '',
+            pushUps: data.pushUps != null ? String(data.pushUps) : '',
+            totalPushUps: '',
+            lSitSeconds: data.lSitSeconds ?? 0,
+            wallHandstandSeconds: data.wallHandstandSeconds ?? 0,
+            running: runningStr, injuries: '',
+          },
+        },
+        { onboarded: true },
+      )
+      const today = new Date().toISOString().slice(0, 10)
+      const base: [string, number | undefined][] = [
+        ['m-weight', data.weightKg], ['m-waist', data.waist], ['m-chest', data.chest],
+        ['m-shoulders', data.shoulders], ['m-arms', data.arms], ['m-thighs', data.thighs],
+        ['m-pullups', data.pullUps], ['m-dips', data.dips], ['m-pushups', data.pushUps],
+        ['m-squats', data.squats], ['m-lsit', data.lSitSeconds], ['m-wallhs', data.wallHandstandSeconds],
+        ['m-skip', data.skipMax],
+      ]
+      await Promise.all([
+        ...base.filter(([, v]) => v != null && !Number.isNaN(v)).map(([id, v]) => api.addMetricEntry({ metricId: id, date: today, value: v as number })),
+        // Log the baseline run so it appears in Cardio (flexible distance + time).
+        ...(runKm != null && runMin != null ? [api.addRun({ date: today, distanceKm: runKm, durationMin: runMin })] : []),
+      ])
+      cacheClear() // force the dashboard & other screens to fetch the fresh data
+    } catch {
+      /* non-fatal — provisioning also happens lazily on first screen load */
+    }
     toast.success('Profile ready — welcome aboard!')
     router.replace('/')
-    // Persist to the backend (seed the account, save profile + baselines).
-    void (async () => {
-      try {
-        await api.provision()
-        await api.saveProfile(
-          {
-            name: data.name, age: data.age, heightCm: data.heightCm, weightKg: data.weightKg,
-            baselines: {
-              pullUps: data.pullUps != null ? String(data.pullUps) : '',
-              dips: data.dips != null ? String(data.dips) : '',
-              pushUps: data.pushUps != null ? String(data.pushUps) : '',
-              totalPushUps: '',
-              lSitSeconds: data.lSitSeconds ?? 0,
-              wallHandstandSeconds: data.wallHandstandSeconds ?? 0,
-              running: '', injuries: '',
-            },
-          },
-          { onboarded: true },
-        )
-        const today = new Date().toISOString().slice(0, 10)
-        const base: [string, number | undefined][] = [
-          ['m-weight', data.weightKg], ['m-waist', data.waist], ['m-chest', data.chest],
-          ['m-shoulders', data.shoulders], ['m-arms', data.arms], ['m-thighs', data.thighs],
-          ['m-pullups', data.pullUps], ['m-dips', data.dips], ['m-pushups', data.pushUps],
-          ['m-squats', data.squats], ['m-lsit', data.lSitSeconds], ['m-wallhs', data.wallHandstandSeconds],
-          ['m-run5k', data.run5kMin], ['m-run10k', data.run10kMin], ['m-skip', data.skipMax],
-        ]
-        await Promise.all(base.filter(([, v]) => v != null && !Number.isNaN(v)).map(([id, v]) => api.addMetricEntry({ metricId: id, date: today, value: v as number })))
-      } catch { /* non-fatal — provisioning also happens lazily on first screen load */ }
-    })()
   }
 
   const StepIcon = current.icon
@@ -174,10 +188,10 @@ export default function Onboarding() {
 
             {current.key === 'endurance' && (
               <>
-                <p className="text-xs text-muted">Enter whatever you know (optional).</p>
+                <p className="text-xs text-muted">Your best recent run — any distance and the time it took (optional).</p>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="5 km time (min)"><Input type="number" step="0.1" value={form.run5kMin ?? ''} onChange={(e) => set('run5kMin', e.target.value)} placeholder="min" autoFocus /></Field>
-                  <Field label="10 km time (min)"><Input type="number" step="0.1" value={form.run10kMin ?? ''} onChange={(e) => set('run10kMin', e.target.value)} placeholder="55" /></Field>
+                  <Field label="Distance (km)"><Input type="number" step="0.1" min={0} value={form.runKm ?? ''} onChange={(e) => set('runKm', e.target.value)} placeholder="e.g. 5" autoFocus /></Field>
+                  <Field label="Time (min)"><Input type="number" step="0.1" min={0} value={form.runMin ?? ''} onChange={(e) => set('runMin', e.target.value)} placeholder="e.g. 28" /></Field>
                   <Field label="Skipping (max unbroken)" className="col-span-2"><Input type="number" value={form.skipMax ?? ''} onChange={(e) => set('skipMax', e.target.value)} placeholder="skips" /></Field>
                 </div>
               </>
@@ -190,7 +204,7 @@ export default function Onboarding() {
                 <ReviewRow label="Height / Weight" value={[form.heightCm && `${form.heightCm} cm`, form.weightKg && `${form.weightKg} kg`].filter(Boolean).join(' · ')} />
                 <ReviewRow label="Pull-ups / Dips / Push-ups" value={[form.pullUps, form.dips, form.pushUps].filter((x) => x).join(' / ') || '—'} />
                 <ReviewRow label="L-sit / Handstand" value={[form.lSitSeconds && `${form.lSitSeconds}s`, form.wallHandstandSeconds && `${form.wallHandstandSeconds}s`].filter(Boolean).join(' · ') || '—'} />
-                <ReviewRow label="Running / Skipping" value={[form.run10kMin && `10k ${form.run10kMin}min`, form.run5kMin && `5k ${form.run5kMin}min`, form.skipMax && `${form.skipMax} skips`].filter(Boolean).join(' · ') || '—'} />
+                <ReviewRow label="Running / Skipping" value={[form.runKm && form.runMin && `${form.runKm} km in ${form.runMin} min`, form.skipMax && `${form.skipMax} skips`].filter(Boolean).join(' · ') || '—'} />
                 <p className="rounded-xl bg-lime/5 p-3 text-xs text-lime">Looks good! We'll save these as your starting point so every chart begins with real data.</p>
               </div>
             )}
@@ -200,7 +214,9 @@ export default function Onboarding() {
           <div className="mt-6 flex items-center justify-between gap-2">
             <Button variant="ghost" icon="ChevronLeft" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>Back</Button>
             {isLast ? (
-              <Button variant="primary" icon="Check" onClick={finish}>Start training</Button>
+              <Button variant="primary" icon="Check" onClick={() => void finish()} disabled={saving}>
+                {saving ? 'Saving…' : 'Start training'}
+              </Button>
             ) : (
               <Button variant="primary" onClick={() => setStep((s) => s + 1)} disabled={!canNext()}>
                 Continue <ChevronRight size={16} />

@@ -55,6 +55,16 @@ export async function POST() {
       .update({ current_week: 1, roadmap_sel: 0 })
       .eq('user_id', userId)
 
+    // 2b) Clear baseline figures (they are the user's starting point, so a fresh
+    //     start wipes them too; the name/height/weight are kept).
+    await supabase
+      .from('athlete_profile')
+      .update({
+        bl_pull_ups: '', bl_dips: '', bl_push_ups: '', bl_total_push_ups: '',
+        bl_l_sit_seconds: 0, bl_wall_handstand_seconds: 0, bl_running: '', bl_injuries: '',
+      })
+      .eq('user_id', userId)
+
     // 3) Re-seed fresh catalog defaults (plan, skills@0, programme rows,
     //    milestones, academy, nutrition targets). Keeps onboarded = true.
     const { error } = await supabase.rpc('seed_user_defaults', { uid: userId })

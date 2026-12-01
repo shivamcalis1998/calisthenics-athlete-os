@@ -98,6 +98,7 @@ export default function Dashboard() {
   const authUser = useAuth((s) => s.user)
   const navigate = useNavigate()
   const [recEntries, setRecEntries] = useState<RecEntry[]>(() => cacheGet<RecEntry[]>('dash-rec') ?? [])
+  const [runsState, setRunsState] = useState<{ date: string; distanceKm: number; durationMin: number }[]>(() => cacheGet('dash-runs') ?? [])
 
   useEffect(() => {
     let alive = true
@@ -111,6 +112,10 @@ export default function Dashboard() {
       try {
         const rc = await api.getRecovery()
         if (alive) { const es = (rc.entries ?? []) as RecEntry[]; setRecEntries(es); cacheSet('dash-rec', es) }
+      } catch { /* ignore */ }
+      try {
+        const cardio = await api.getCardio()
+        if (alive) { const rs = (cardio.runs ?? []) as { date: string; distanceKm: number; durationMin: number }[]; setRunsState(rs); cacheSet('dash-runs', rs) }
       } catch { /* ignore */ }
     })()
     return () => { alive = false }
@@ -128,14 +133,25 @@ export default function Dashboard() {
     return l ? `${l.value}` : fallback
   }
 
+  // "sec" value, but only when there is a real number (metric or non-zero baseline)
+  const secStat = (metricId: string, baseline: number) => {
+    const l = latestMetric(state, metricId)
+    const v = l ? l.value : baseline
+    return v ? `${v} sec` : '—'
+  }
+  // Running = latest logged run (km · min); falls back to the onboarding baseline string.
+  const latestRun = [...runsState].sort((a, b) => b.date.localeCompare(a.date))[0]
+  const running = latestRun
+    ? `${latestRun.distanceKm} km · ${latestRun.durationMin}m`
+    : (state.profile.baselines.running || '').split(' ').slice(0, 2).join(' ')
   const statTiles = [
     { icon: 'Scale' as const, value: `${stat('m-weight', String(state.profile.weightKg))} kg`, label: 'Weight' },
-    { icon: 'ArrowUp' as const, value: stat('m-pullups', state.profile.baselines.pullUps), label: 'Pull-ups' },
-    { icon: 'ArrowDown' as const, value: stat('m-dips', state.profile.baselines.dips), label: 'Dips' },
-    { icon: 'MoveDown' as const, value: stat('m-pushups', state.profile.baselines.pushUps), label: 'Push-ups' },
-    { icon: 'Minus' as const, value: `${stat('m-lsit', String(state.profile.baselines.lSitSeconds))} sec`, label: 'L-Sit' },
-    { icon: 'MoveVertical' as const, value: `${stat('m-wallhs', String(state.profile.baselines.wallHandstandSeconds))} sec`, label: 'Handstand' },
-    { icon: 'Footprints' as const, value: state.profile.baselines.running.split(' ').slice(0, 2).join(' '), label: 'Running' },
+    { icon: 'ArrowUp' as const, value: stat('m-pullups', state.profile.baselines.pullUps) || '—', label: 'Pull-ups' },
+    { icon: 'ArrowDown' as const, value: stat('m-dips', state.profile.baselines.dips) || '—', label: 'Dips' },
+    { icon: 'MoveDown' as const, value: stat('m-pushups', state.profile.baselines.pushUps) || '—', label: 'Push-ups' },
+    { icon: 'Minus' as const, value: secStat('m-lsit', state.profile.baselines.lSitSeconds), label: 'L-Sit' },
+    { icon: 'MoveVertical' as const, value: secStat('m-wallhs', state.profile.baselines.wallHandstandSeconds), label: 'Handstand' },
+    { icon: 'Footprints' as const, value: running || '—', label: 'Running' },
     { icon: 'Trophy' as const, value: `${state.workoutLogs.length}`, label: 'Sessions' },
   ]
 
@@ -161,8 +177,8 @@ export default function Dashboard() {
     })
   }, [state.metricEntries])
 
-  // Skill rings
-  const skillRings = state.skills.slice(0, 5).map((sk) => ({ name: sk.name, pct: sk.pct, id: sk.id }))
+  // Skill rings — all tracked skills (new ones appear automatically)
+  const skillRings = state.skills.map((sk) => ({ name: sk.name, pct: sk.pct, id: sk.id }))
 
   // Nutrition today
   const nut = useMemo(() => {
@@ -195,7 +211,7 @@ export default function Dashboard() {
   if (loading) return <DashboardSkeleton />
 
   return (
-    <Stagger className="space-y-5">
+    <Stagger className="space-y-5 overflow-x-clip">
       {/* ===================== HERO ===================== */}
       <section className="relative isolate min-h-[230px]">
         <div
@@ -381,12 +397,15 @@ export default function Dashboard() {
               View All <Icons.ArrowRight size={14} />
             </Link>
           </h3>
-          <div className="mt-4 flex justify-between gap-2">
+          <div className="mt-4 grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 xl:grid-cols-5">
+            {skillRings.length === 0 && (
+              <p className="col-span-full text-xs text-muted">No skills tracked yet. Add some in the Skills Lab.</p>
+            )}
             {skillRings.map((s) => (
-              <Link key={s.id} to={`/skills/${s.id}`} className="flex min-w-0 flex-col items-center gap-1 text-center text-xs text-[#D2D5D7]">
-                <Ring pct={s.pct} />
-                <span className="mt-1 truncate">{s.name}</span>
-                <span className="font-semibold text-lime">{s.pct}%</span>
+              <Link key={s.id} to={`/skills/${s.id}`} className="flex min-w-0 flex-col items-center gap-0.5 text-center text-[#D2D5D7]">
+                <Ring pct={s.pct} size={54} />
+                <span className="mt-1 w-full break-words text-[11px] leading-tight">{s.name}</span>
+                <span className="text-[11px] font-semibold text-lime">{s.pct}%</span>
               </Link>
             ))}
           </div>
@@ -488,7 +507,7 @@ export default function Dashboard() {
               View <Icons.ArrowRight size={14} />
             </Link>
           </h3>
-          <div className="relative mt-4 flex justify-between px-1.5">
+          <div className="relative mt-4 flex justify-between gap-1 px-1.5">
             <span className="absolute left-[12%] right-[12%] top-[11px] h-0.5 rounded bg-gradient-to-r from-lime-500 to-[#2e6a12]" />
             {[
               { b: 'Year 1', s: 'Foundation' },
@@ -496,7 +515,7 @@ export default function Dashboard() {
               { b: 'Year 3', s: 'Academy' },
               { b: 'Year 4+', s: 'Pro', star: true },
             ].map((n, i) => (
-              <div key={i} className="relative w-20 text-center text-[11.5px] leading-tight text-[#CDD0D2]">
+              <div key={i} className="relative w-16 shrink-0 text-center text-[11px] leading-tight text-[#CDD0D2] sm:w-20 sm:text-[11.5px]">
                 <div className={`mx-auto mb-2.5 grid h-6 w-6 place-items-center rounded-full border-2 border-lime ${n.star ? 'bg-lime' : 'bg-[#0c150a]'} ${i === 1 ? 'shadow-[0_0_0_4px_rgba(128,240,42,0.14),0_0_16px_rgba(128,240,42,0.55)]' : ''}`}>
                   {n.star ? <Icons.Star size={13} className="text-lime-on" fill="currentColor" /> : <span className="h-[7px] w-[7px] rounded-full bg-lime" />}
                 </div>

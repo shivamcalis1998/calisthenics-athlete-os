@@ -1037,6 +1037,10 @@ begin
   insert into public.user_settings (user_id) values (uid)
     on conflict (user_id) do nothing;
 
+  -- NOTE: baselines are intentionally EMPTY here — they are the user's own
+  -- onboarding input, not canned defaults. Seeding fake values ('8-10 strict',
+  -- '120' handstand, '10 km in 50-60 min', …) made the dashboard show made-up
+  -- "current status". Onboarding fills these in; until then they read blank/0.
   insert into public.athlete_profile (
     user_id, name, height_cm, weight_kg, training_days_per_week, session_minutes,
     rest_day, equipment, objectives,
@@ -1046,8 +1050,8 @@ begin
     uid, 'Athlete', 181, 70, 6, 90, 'Sunday',
     array['Gymnastic rings','Pull-up bars','5 kg weights','Planned weighted vest (up to 25 kg)'],
     (select coalesce(array_agg(label order by sort), '{}') from public.objective_catalog),
-    '8-10 strict','15 strict','50 continuous','~200 across sets',
-    25, 120, '10 km in 50-60 min', 'None reported', current_date
+    '', '', '', '',
+    0, 0, '', '', current_date
   ) on conflict (user_id) do nothing;
 
   insert into public.nutrition_targets (user_id) values (uid)
