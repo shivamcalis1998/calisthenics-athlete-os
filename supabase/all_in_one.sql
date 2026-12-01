@@ -1543,9 +1543,11 @@ grant execute on function public.admin_user_day_detail(uuid) to authenticated;
 -- Deleting a row from auth.users cascades to every per-user public table
 -- (they all `references auth.users(id) on delete cascade`). The cookie/anon
 -- client cannot touch auth.users, so this SECURITY DEFINER function lets a
--- signed-in user delete ONLY their own account (auth.uid()). It also clears
--- the user's uploaded exercise images (storage.objects does not cascade).
--- Depends on: 01 (auth), 18 (storage bucket)
+-- signed-in user delete ONLY their own account (auth.uid()).
+-- NOTE: uploaded exercise images are NOT removed here — Supabase blocks raw
+-- DELETEs on storage.objects ("use the Storage API instead"), so the API route
+-- (/api/account/delete) clears them via the Storage API before calling this.
+-- Depends on: 01 (auth)
 -- ============================================================================
 
 create or replace function public.delete_my_account()
@@ -1560,12 +1562,6 @@ begin
   if uid is null then
     raise exception 'Not authenticated.' using errcode = '42501';
   end if;
-
-  -- Remove the user's uploaded images (files live under "<uid>/..." and are
-  -- not FK-linked, so they would otherwise be orphaned).
-  delete from storage.objects
-   where bucket_id = 'exercise-images'
-     and (storage.foldername(name))[1] = uid::text;
 
   -- Delete the auth user; all public per-user rows cascade via their FKs.
   delete from auth.users where id = uid;
