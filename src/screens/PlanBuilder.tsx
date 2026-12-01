@@ -16,7 +16,7 @@ import {
 import { Stagger } from '@/components/motion'
 import { PlanSkeleton } from '@/components/skeletons'
 import { SKILL_LIBRARY } from '@/data/skillLibrary'
-import { orderDays } from '@/lib/plan'
+import { orderDays, dayOrderIndex } from '@/lib/plan'
 
 type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
@@ -238,20 +238,23 @@ export default function PlanBuilder() {
 
       {/* Day tabs */}
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
-        {orderDays(plan).map((d) => (
-          <button
-            key={d.key}
-            onClick={() => setActive(d.key)}
-            className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              d.key === active
-                ? 'border border-lime/40 bg-lime/15 text-lime'
-                : 'glass-chip text-muted hover:text-white'
-            }`}
-          >
-            {d.label.slice(0, 3)}
-            <span className="ml-1.5 text-[10px] opacity-60">{d.sections.reduce((n, s) => n + s.exercises.length, 0)}</span>
-          </button>
-        ))}
+        {orderDays(plan).map((d) => {
+          const count = d.sections.reduce((n, s) => n + s.exercises.length, 0)
+          return (
+            <button
+              key={d.key}
+              onClick={() => setActive(d.key)}
+              className={`flex shrink-0 flex-col items-center rounded-xl px-3.5 py-2 transition ${
+                d.key === active
+                  ? 'border border-lime/40 bg-lime/15 text-lime'
+                  : 'glass-chip text-muted hover:text-white'
+              }`}
+            >
+              <span className="text-xs font-semibold leading-tight">{/^day-/.test(d.key) ? `Day ${dayOrderIndex(d.key)}` : d.label.slice(0, 3)}</span>
+              <span className="mt-0.5 text-[10px] leading-tight opacity-55">{d.isRest || count === 0 ? 'Rest' : `${count} exercises`}</span>
+            </button>
+          )
+        })}
       </div>
 
       {day && (
