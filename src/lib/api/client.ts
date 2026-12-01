@@ -29,12 +29,19 @@ const post = <T>(p: string, body?: unknown) => req<T>(p, { method: 'POST', body:
 const del = <T>(p: string) => req<T>(p, { method: 'DELETE' })
 
 export const api = {
+  // cross-user usage dashboard (every user's aggregated stats)
+  usage: () => get<{ users: any[] }>('/api/usage'),
+  // per-day / per-exercise completion for one user (done vs missed per day)
+  usageDays: (id: string) => get<{ days: any[] }>(`/api/usage/days?user=${encodeURIComponent(id)}`),
+
   // reference data + whole-state bootstrap + onboarding
   catalog: () => get<any>('/api/catalog'),
   bootstrap: () => get<any>('/api/bootstrap'),
   provision: () => post<{ ok: true }>('/api/bootstrap'),
   // Wipe all progress and restore fresh defaults (keeps the account/profile).
   resetAll: () => post<{ ok: true }>('/api/reset'),
+  // Permanently delete the account + all data (cannot be undone).
+  deleteAccount: () => post<{ ok: true }>('/api/account/delete'),
 
   // profile + settings
   getProfile: () => get<any>('/api/profile'),

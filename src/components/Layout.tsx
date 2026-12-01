@@ -88,7 +88,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const currentWeek = useStore((s) => s.currentWeek)
   const authUser = useAuth((s) => s.user)
   const location = useLocation()
-  const activeTitle = NAV_ITEMS.find((i) => i.to === location.pathname)?.label ?? 'Athlete OS'
+  const activeTitle =
+    NAV_ITEMS.find((i) => i.to === location.pathname)?.label ??
+    NAV_ITEMS.find((i) => i.to !== '/' && location.pathname.startsWith(i.to + '/'))?.label ??
+    'Athlete OS'
 
   return (
     <div className="flex min-h-screen">

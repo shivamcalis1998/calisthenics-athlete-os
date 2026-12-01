@@ -19,6 +19,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/programme', label: '12-Week Programme', icon: 'CalendarRange', group: 'plan' },
   { to: '/roadmap', label: 'Long-Term Roadmap', icon: 'Map', group: 'plan' },
   { to: '/academy', label: 'Academy Planner', icon: 'Building2', group: 'plan' },
+  { to: '/usage', label: 'User Usage', icon: 'Users', group: 'plan' },
   { to: '/settings', label: 'Settings', icon: 'Settings', group: 'plan' },
 ]
 

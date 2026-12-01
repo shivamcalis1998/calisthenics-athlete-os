@@ -38,6 +38,24 @@ export default function Settings() {
   const doRefresh = () => { cacheClear(); toast.success('Refreshing data…'); setTimeout(() => location.reload(), 300) }
   const saveName = () => { void api.saveProfile({ name: profile.name || 'Athlete' }).catch(() => toast.error('Could not save name')) }
 
+  const [delOpen, setDelOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmText, setConfirmText] = useState('')
+  const doDelete = async () => {
+    setDeleting(true)
+    try {
+      await api.deleteAccount()
+      cacheClear()
+      await signOut()
+      toast.success('Account deleted')
+      setTimeout(() => { window.location.href = '/login' }, 400)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Account deletion failed')
+      setDeleting(false)
+      setDelOpen(false)
+    }
+  }
+
   const [resetOpen, setResetOpen] = useState(false)
   const [resetting, setResetting] = useState(false)
   const doReset = async () => {
@@ -129,6 +147,25 @@ export default function Settings() {
             <Button variant="danger" icon="Trash2" onClick={() => setResetOpen(true)} className="w-full sm:w-auto">Reset all data</Button>
           </div>
         </Card>
+
+        {/* Delete account */}
+        <Card className="border-red-500/25 p-5 lg:col-span-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-500/10 text-red-300"><Icons.Trash2 size={16} /></span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-white">Delete account</h3>
+              <p className="truncate text-xs text-muted">Permanently delete your account and every piece of data.</p>
+            </div>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-muted">
+            This removes your login and all data — workouts, plan, skills, progress, nutrition, cardio,
+            recovery, academy plans and uploaded images. You will be signed out and cannot sign back into
+            this account. <span className="font-semibold text-red-300">This cannot be undone.</span>
+          </p>
+          <div className="mt-4">
+            <Button variant="danger" icon="Trash2" onClick={() => { setConfirmText(''); setDelOpen(true) }} className="w-full sm:w-auto">Delete my account</Button>
+          </div>
+        </Card>
       </div>
 
       <Modal
@@ -151,6 +188,37 @@ export default function Settings() {
           <br /><br />
           <span className="font-semibold text-red-300">This action cannot be undone.</span>
         </p>
+      </Modal>
+
+      <Modal
+        open={delOpen}
+        onClose={() => !deleting && setDelOpen(false)}
+        title="Delete your account?"
+        size="sm"
+        footer={
+          <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" onClick={() => setDelOpen(false)} disabled={deleting} className="w-full sm:w-auto">Cancel</Button>
+            <Button
+              variant="danger"
+              icon="Trash2"
+              onClick={() => void doDelete()}
+              disabled={deleting || confirmText.trim().toUpperCase() !== 'DELETE'}
+              className="w-full sm:w-auto"
+            >
+              {deleting ? 'Deleting…' : 'Delete account'}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed text-muted">
+          Your account and <span className="font-semibold text-white">all</span> of your data will be permanently
+          deleted and you will be signed out. <span className="font-semibold text-red-300">This cannot be undone.</span>
+        </p>
+        <div className="mt-4">
+          <Field label="Type DELETE to confirm">
+            <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder="DELETE" autoFocus disabled={deleting} />
+          </Field>
+        </div>
       </Modal>
     </Stagger>
   )
