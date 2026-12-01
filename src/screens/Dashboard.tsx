@@ -341,20 +341,20 @@ export default function Dashboard() {
               View Full Plan <Icons.ArrowRight size={14} />
             </Link>
           </h3>
-          <ul className="mt-3 max-h-[280px] space-y-0.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
+          <ul className="mt-3 space-y-0.5">
             {orderDays(state.plan).map((d) => {
               const done = week?.completedDays[d.key]
               const isToday = d.key === tKey
               const state_ = d.isRest ? 'rest' : done ? 'done' : isToday ? 'cur' : 'todo'
               return (
-                <li key={d.key} className={`flex items-center gap-3 rounded-lg px-1 text-[13px] ${state_ === 'cur' ? 'bg-lime/[0.12] text-lime ring-1 ring-inset ring-lime/25' : ''}`} style={{ height: 27 }}>
-                  <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${state_ === 'done' ? 'bg-lime text-lime-on' : state_ === 'cur' ? 'border-2 border-lime' : state_ === 'rest' ? 'text-[#9a9fa2]' : 'border-2 border-[#5a6063]'}`}>
+                <li key={d.key} className={`flex items-start gap-3 rounded-lg px-1.5 py-1.5 text-[13px] ${state_ === 'cur' ? 'bg-lime/[0.12] text-lime ring-1 ring-inset ring-lime/25' : ''}`}>
+                  <span className={`mt-[1px] grid h-5 w-5 shrink-0 place-items-center rounded-full ${state_ === 'done' ? 'bg-lime text-lime-on' : state_ === 'cur' ? 'border-2 border-lime' : state_ === 'rest' ? 'text-[#9a9fa2]' : 'border-2 border-[#5a6063]'}`}>
                     {state_ === 'done' && <Icons.Check size={12} strokeWidth={3.4} />}
                     {state_ === 'rest' && <Icons.Moon size={13} />}
                     {state_ === 'cur' && <span className="h-[7px] w-[7px] rounded-full bg-lime" />}
                   </span>
-                  <span className={`w-9 ${state_ === 'cur' ? 'text-lime' : 'text-[#C9CCCE]'}`}>D{dayOrderIndex(d.key)}</span>
-                  <span className={state_ === 'done' ? 'text-[#A6F05A]' : ''}>{d.title}</span>
+                  <span className={`mt-[1px] w-7 shrink-0 font-medium ${state_ === 'cur' ? 'text-lime' : 'text-[#C9CCCE]'}`}>D{dayOrderIndex(d.key)}</span>
+                  <span className={`min-w-0 flex-1 leading-tight ${state_ === 'done' ? 'text-[#A6F05A]' : ''}`}>{d.title}</span>
                 </li>
               )
             })}
@@ -569,8 +569,10 @@ function Ring({ pct, size = 60, stroke = 5, big }: { pct: number; size?: number;
           style={{ transition: 'stroke-dashoffset 1.3s cubic-bezier(.2,.7,.2,1)', filter: 'drop-shadow(0 0 4px rgba(128,240,42,0.35))' }}
         />
       </svg>
-      <b className={big ? 'text-[22px] font-bold' : 'text-[12.5px] font-semibold'}>{pct}%</b>
-      {big && <small className="absolute bottom-3 text-[11px] text-[#D0D3D5]">Target</small>}
+      <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+        <b className={big ? 'text-xl font-bold' : 'text-[12.5px] font-semibold'}>{pct}%</b>
+        {big && <small className="mt-0.5 text-[10px] text-[#D0D3D5]">Target</small>}
+      </div>
     </div>
   )
 }
