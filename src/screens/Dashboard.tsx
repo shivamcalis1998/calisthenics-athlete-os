@@ -272,7 +272,7 @@ export default function Dashboard() {
       {/* ===================== ROW 2 ===================== */}
       <Stagger className="grid gap-3.5 lg:grid-cols-[1.4fr_1fr_1.4fr]">
         {/* Today's workout */}
-        <Card className="relative overflow-hidden p-5">
+        <Card className="relative h-full overflow-hidden p-5">
           {!today?.isRest && (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -318,20 +318,20 @@ export default function Dashboard() {
         </Card>
 
         {/* Weekly schedule */}
-        <Card className="p-5">
+        <Card className="h-full p-5">
           <h3 className="flex items-center text-[15px] font-semibold">
-            Weekly Schedule
+            Training Cycle
             <Link to="/plan" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
               View Full Plan <Icons.ArrowRight size={14} />
             </Link>
           </h3>
-          <ul className="mt-3 space-y-0.5">
+          <ul className="mt-3 max-h-[280px] space-y-0.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
             {orderDays(state.plan).map((d) => {
               const done = week?.completedDays[d.key]
               const isToday = d.key === tKey
               const state_ = d.isRest ? 'rest' : done ? 'done' : isToday ? 'cur' : 'todo'
               return (
-                <li key={d.key} className={`flex items-center gap-3 rounded-lg px-1 text-[13px] ${state_ === 'cur' ? 'bg-lime/[0.12] text-lime ring-1 ring-inset ring-lime/25' : ''}`} style={{ height: 29 }}>
+                <li key={d.key} className={`flex items-center gap-3 rounded-lg px-1 text-[13px] ${state_ === 'cur' ? 'bg-lime/[0.12] text-lime ring-1 ring-inset ring-lime/25' : ''}`} style={{ height: 27 }}>
                   <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${state_ === 'done' ? 'bg-lime text-lime-on' : state_ === 'cur' ? 'border-2 border-lime' : state_ === 'rest' ? 'text-[#9a9fa2]' : 'border-2 border-[#5a6063]'}`}>
                     {state_ === 'done' && <Icons.Check size={12} strokeWidth={3.4} />}
                     {state_ === 'rest' && <Icons.Moon size={13} />}
@@ -346,7 +346,7 @@ export default function Dashboard() {
         </Card>
 
         {/* Performance overview */}
-        <Card className="p-5">
+        <Card className="h-full p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.TrendingUp size={20} className="text-lime" /> Performance Overview
             <Link to="/progress" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
@@ -374,7 +374,7 @@ export default function Dashboard() {
       {/* ===================== ROW 3 ===================== */}
       <Stagger className="grid gap-3.5 lg:grid-cols-[1.3fr_1fr_1fr]">
         {/* Skill development */}
-        <Card className="p-5">
+        <Card className="h-full p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.Sparkles size={20} className="text-lime" /> Skill Development
             <Link to="/skills" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
@@ -393,7 +393,7 @@ export default function Dashboard() {
         </Card>
 
         {/* Nutrition today */}
-        <Card className="p-5">
+        <Card className="h-full p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.Apple size={20} className="text-lime" /> Nutrition Today
             <Link to="/nutrition" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
@@ -414,7 +414,7 @@ export default function Dashboard() {
         </Card>
 
         {/* Recovery */}
-        <Card className="p-5">
+        <Card className="h-full p-5">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.HeartPulse size={20} className="text-lime" /> Recovery
             <span className="ml-auto flex items-center gap-1.5 rounded-lg border border-lime/25 bg-lime/[0.12] px-2.5 py-1 text-xs font-semibold text-lime">
@@ -443,7 +443,7 @@ export default function Dashboard() {
       {/* ===================== ROW 4 ===================== */}
       <Stagger className="grid gap-3 lg:grid-cols-3">
         {/* 12-week programme */}
-        <Card className="p-4">
+        <Card className="h-full p-4">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.Layers size={20} className="text-lime" /> 12-Week Programme
             <span className="ml-auto text-xs font-normal text-[#D0D3D5]">Week {state.currentWeek} / 12</span>
@@ -461,7 +461,7 @@ export default function Dashboard() {
         </Card>
 
         {/* Next milestone */}
-        <Card className="relative overflow-hidden p-4">
+        <Card className="relative h-full overflow-hidden p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/athlete/milestone-muscleup.jpg" alt="" className="pointer-events-none absolute right-0 top-0 z-0 h-full w-[56%] object-cover" style={{ filter: 'grayscale(1) brightness(0.85)', WebkitMaskImage: 'linear-gradient(90deg,transparent,#000 55%)', maskImage: 'linear-gradient(90deg,transparent,#000 55%)' }} />
           <div className="absolute inset-0 z-0 bg-gradient-to-r from-ink-700 via-ink-700/70 to-transparent" />
@@ -481,7 +481,7 @@ export default function Dashboard() {
         </Card>
 
         {/* Roadmap */}
-        <Card className="p-4">
+        <Card className="h-full p-4">
           <h3 className="flex items-center gap-2.5 text-[15px] font-semibold">
             <Icons.Map size={20} className="text-lime" /> Long-Term Roadmap
             <Link to="/roadmap" className="ml-auto flex items-center gap-1.5 text-xs font-normal text-[#C6C9CB] hover:text-lime">
