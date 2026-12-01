@@ -76,12 +76,13 @@ function FieldBox({
 }) {
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1.5 text-left">
-      <label
-        htmlFor={htmlFor}
-        className="label m-0 flex w-full items-end justify-start text-left leading-tight min-[400px]:min-h-[2rem]"
+      <div
+        id={`${htmlFor}-lbl`}
+        style={{ textAlign: "left", direction: "ltr" }}
+        className="m-0 flex w-full items-end justify-start text-left text-[11px] font-semibold uppercase leading-tight tracking-[0.14em] text-muted min-[400px]:min-h-[2rem]"
       >
         {label}
-      </label>
+      </div>
       {children}
     </div>
   );
@@ -143,6 +144,7 @@ export default function Onboarding() {
     <FieldBox label={label} htmlFor={`f-${key}`}>
       <Input
         id={`f-${key}`}
+        aria-labelledby={`f-${key}-lbl`}
         type="number"
         inputMode={opts.decimal ? "decimal" : "numeric"}
         min={0}
@@ -299,6 +301,7 @@ export default function Onboarding() {
 
         <form
           onSubmit={onSubmit}
+          style={{ textAlign: "left", direction: "ltr" }}
           className="card w-full p-4 text-left sm:p-6"
           noValidate
         >
@@ -320,6 +323,7 @@ export default function Onboarding() {
                 <FieldBox label="Name" htmlFor="f-name">
                   <Input
                     id="f-name"
+                    aria-labelledby="f-name-lbl"
                     value={form.name ?? ""}
                     onChange={(e) => set("name", e.target.value)}
                     placeholder="Your name"
@@ -349,7 +353,10 @@ export default function Onboarding() {
                     decimal: true,
                   })}
                 </Grid>
-                <div className="label pt-1 text-left">
+                <div
+                  style={{ textAlign: "left", direction: "ltr" }}
+                  className="pt-1 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-muted"
+                >
                   Measurements (cm · optional)
                 </div>
                 <Grid cols={3}>
