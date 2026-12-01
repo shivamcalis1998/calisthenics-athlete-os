@@ -61,8 +61,10 @@ const STEPS = [
 
 /* ---------- layout helpers (keep every input aligned on every screen size) ---------- */
 
-/** Label always reserves the same height and sits at the bottom, so inputs line up
- *  even when one label wraps to two lines on a narrow screen. */
+/** Label is always LEFT aligned, directly above its input.
+ *  - 1 column (very small phones): natural height, no wasted gap.
+ *  - 2+ columns: reserves two lines and sits at the bottom, so inputs line up
+ *    even when one label wraps on a narrow screen. */
 function FieldBox({
   label,
   htmlFor,
@@ -73,10 +75,10 @@ function FieldBox({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="flex w-full min-w-0 flex-col items-stretch gap-1.5 text-left">
       <label
         htmlFor={htmlFor}
-        className="label m-0 flex min-h-[2rem] items-end leading-tight"
+        className="label m-0 flex w-full items-end justify-start text-left leading-tight min-[400px]:min-h-[2rem]"
       >
         {label}
       </label>
@@ -91,8 +93,8 @@ function Grid({ cols = 2, children }: { cols?: 2 | 3; children: ReactNode }) {
     <div
       className={
         cols === 3
-          ? "grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-3"
-          : "grid grid-cols-1 gap-3 min-[400px]:grid-cols-2"
+          ? "grid w-full grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:grid-cols-3"
+          : "grid w-full grid-cols-1 gap-3 min-[400px]:grid-cols-2"
       }
     >
       {children}
@@ -149,7 +151,7 @@ export default function Onboarding() {
         onChange={(e) => set(key, e.target.value)}
         placeholder={opts.placeholder}
         autoFocus={opts.autoFocus}
-        className="h-11 w-full min-w-0"
+        className="h-11 w-full min-w-0 text-left text-base sm:text-sm"
       />
     </FieldBox>
   );
@@ -295,7 +297,11 @@ export default function Onboarding() {
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="card p-4 sm:p-6" noValidate>
+        <form
+          onSubmit={onSubmit}
+          className="card w-full p-4 text-left sm:p-6"
+          noValidate
+        >
           <div className="mb-5 flex items-center gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-lime/12 text-lime">
               <StepIcon size={20} />
@@ -318,7 +324,7 @@ export default function Onboarding() {
                     onChange={(e) => set("name", e.target.value)}
                     placeholder="Your name"
                     autoFocus
-                    className="h-11 w-full min-w-0"
+                    className="h-11 w-full min-w-0 text-left text-base sm:text-sm"
                   />
                 </FieldBox>
                 {numField("age", "Age (optional)", { placeholder: "e.g. 24" })}
@@ -343,7 +349,9 @@ export default function Onboarding() {
                     decimal: true,
                   })}
                 </Grid>
-                <div className="label pt-1">Measurements (cm · optional)</div>
+                <div className="label pt-1 text-left">
+                  Measurements (cm · optional)
+                </div>
                 <Grid cols={3}>
                   {numField("waist", "Waist")}
                   {numField("chest", "Chest")}
@@ -520,7 +528,7 @@ export default function Onboarding() {
 
 function ReviewRow({ label, value }: { label: string; value?: string }) {
   return (
-    <div className="flex flex-col gap-0.5 rounded-lg border border-line bg-ink-800/40 px-3.5 py-2.5 text-sm min-[400px]:flex-row min-[400px]:items-center min-[400px]:justify-between min-[400px]:gap-3">
+    <div className="flex flex-col gap-0.5 rounded-lg border border-line bg-ink-800/40 px-3.5 py-2.5 text-left text-sm min-[400px]:flex-row min-[400px]:items-center min-[400px]:justify-between min-[400px]:gap-3">
       <span className="text-muted">{label}</span>
       <span className="break-words font-medium text-white min-[400px]:text-right">
         {value || "—"}
