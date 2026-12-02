@@ -13,7 +13,6 @@ import { Icons } from '@/components/icons'
 import { cacheSet } from '@/lib/cache'
 import { api } from '@/lib/api/client'
 import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, genericMetric, type PlanDay, type FlatExercise } from '@/lib/plan'
-import type { Skill } from '@/store/types'
 
 const fmt = (s: number) => {
   s = Math.max(0, Math.round(s))
@@ -31,43 +30,15 @@ function beep(f: number, ms: number) {
 }
 
 interface SetRecord { set: number; reps?: number; weightKg?: number; holdSeconds?: number }
-interface SessionExercise { exerciseId?: string | null; name: string; targetSets?: number; targetReps?: string; targetHold?: string; skipped?: boolean; sets: { reps?: number; holdSeconds?: number; done?: boolean }[] }
-interface SessionLog { id: string; date: string; startedAt?: string; exercises: SessionExercise[] }
 interface WState {
   i: number; set: number; phase: 'work' | 'rest'; rest: number; restTotal: number
   sw: { running: boolean; remaining: number; endAt: number; targetSeconds: number; pausedByWorkout: boolean }
   records: Record<string, SetRecord[]>; setsDone: Record<string, number>; done: string[]
   t0: number; paused: boolean; pausedAt: number; pausedTotal: number
   fin: boolean; saving: boolean; saved: boolean; prs: string[]; saveErr?: string
-  skillAdvances: string[]
+  skillAdvances: string[]; skillSyncWarning?: string
   notice?: string
   summary?: { secs: number; ex: number; total: number; sets: number }
-}
-
-function actualsMeetTarget(exercise: FlatExercise, records: SetRecord[]): boolean {
-  if (records.length < exercise.sets) return false
-  if (exercise.metric === 'reps') {
-    const target = firstNum(exercise.reps)
-    return target > 0 && records.slice(0, exercise.sets).every((record) => (record.reps ?? 0) >= target)
-  }
-  if (exercise.metric === 'hold' || exercise.metric === 'duration') {
-    const target = parseHold(exercise.holdSeconds)
-    return target > 0 && records.slice(0, exercise.sets).every((record) => (record.holdSeconds ?? 0) >= target)
-  }
-  return false
-}
-
-function loggedMeetsTarget(logged: SessionExercise | undefined, exercise: FlatExercise): boolean {
-  if (!logged || logged.skipped || logged.sets.length < exercise.sets) return false
-  if (exercise.metric === 'reps') {
-    const target = firstNum(logged.targetReps) || firstNum(exercise.reps)
-    return target > 0 && logged.sets.every((set) => set.done !== false && (set.reps ?? 0) >= target)
-  }
-  if (exercise.metric === 'hold' || exercise.metric === 'duration') {
-    const target = parseHold(logged.targetHold) || parseHold(exercise.holdSeconds)
-    return target > 0 && logged.sets.every((set) => set.done !== false && (set.holdSeconds ?? 0) >= target)
-  }
-  return false
 }
 
 export default function WorkoutMode({
@@ -210,51 +181,6 @@ export default function WorkoutMode({
     force()
   }
 
-  async function autoAdvanceSkills(savedSessionId: string): Promise<string[]> {
-    const tagged = list.filter((exercise) => exercise.skillTag)
-    if (!tagged.length) return []
-    const [skillData, sessionData] = await Promise.all([api.getSkills(), api.getSessions()])
-    const skills = (skillData.skills ?? []) as Skill[]
-    const previousLogs = ((sessionData.logs ?? []) as SessionLog[])
-      .filter((log) => log.id !== savedSessionId)
-      .sort((a, b) => (b.startedAt ?? b.date).localeCompare(a.startedAt ?? a.date))
-    const advances: string[] = []
-    const updated = skills.map((skill) => {
-      const stepIndex = Math.max(0, Math.min(skill.cur, skill.steps.length))
-      if (stepIndex >= skill.steps.length) return skill
-      const linked = tagged.filter((exercise) => exercise.skillTag === skill.id)
-      if (!linked.length || !linked.every((exercise) => actualsMeetTarget(exercise, W.current.records[exercise.id] ?? []))) return skill
-      const previous = previousLogs.find((log) => linked.some((exercise) => log.exercises.some((logged) => logged.exerciseId === exercise.id || logged.name.trim().toLowerCase() === exercise.name.trim().toLowerCase())))
-      if (!previous || !linked.every((exercise) => {
-        const logged = previous.exercises.find((item) => item.exerciseId === exercise.id || item.name.trim().toLowerCase() === exercise.name.trim().toLowerCase())
-        return loggedMeetsTarget(logged, exercise)
-      })) return skill
-
-      const nextStep = stepIndex + 1
-      const result = linked.map((exercise) => {
-        const records = W.current.records[exercise.id] ?? []
-        const best = records.reduce((max, record) => Math.max(max, exercise.metric === 'reps' ? record.reps ?? 0 : record.holdSeconds ?? 0), 0)
-        return `${exercise.name}: ${best}${exercise.metric === 'reps' ? ' reps' : ' sec'}`
-      }).join(', ')
-      advances.push(`${skill.name}: ${skill.steps[stepIndex]} → ${skill.steps[nextStep] ?? 'Mastered'}`)
-      return {
-        ...skill,
-        cur: nextStep,
-        pct: Math.round((nextStep / skill.steps.length) * 100),
-        pr: result,
-        hist: [...(skill.hist ?? []), {
-          d: todayIso(),
-          t: `${skill.steps[stepIndex]} auto-completed after two target sessions — ${result}`,
-        }],
-      }
-    })
-    if (advances.length) {
-      await api.saveSkills(updated)
-      cacheSet('skills', updated)
-    }
-    return advances
-  }
-
   // Save the session (guarded so it only persists once). Called by Finish and
   // also when closing the trainer, so completed sets/times are never lost.
   async function persistSession() {
@@ -280,7 +206,14 @@ export default function WorkoutMode({
         date: todayIso(), startedAt: new Date(w.t0).toISOString(), finishedAt: new Date().toISOString(),
         dayKey: day.key, title: day.title, durationSeconds: secs, exercises, totalSets, totalReps, totalVolumeKg, prs: [],
       })
-      try { w.skillAdvances = await autoAdvanceSkills(saved.id) } catch { /* non-fatal */ }
+      w.skillAdvances = saved.skillAdvances ?? []
+      if (saved.skillSyncError) w.skillSyncWarning = saved.skillSyncError
+      else {
+        try {
+          const skillData = await api.getSkills()
+          cacheSet('skills', skillData.skills ?? [])
+        } catch { /* the session itself is already saved */ }
+      }
       w.prs = await recordPRs()
       if (currentWeek && w.done.length > 0) {
         try { await api.markProgrammeDay(currentWeek, day.key, 'completed') } catch { /* non-fatal */ }
@@ -413,6 +346,11 @@ export default function WorkoutMode({
             <div className="mt-4 w-full rounded-2xl border border-lime/30 bg-lime/10 p-3 text-left">
               <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-lime"><Icons.Sparkles size={14} /> Skill progression unlocked</div>
               <ul className="space-y-0.5 text-sm text-white">{w.skillAdvances.map((step) => <li key={step}>{step}</li>)}</ul>
+            </div>
+          )}
+          {w.skillSyncWarning && (
+            <div role="status" className="mt-3 w-full rounded-xl border border-amber-300/25 bg-amber-300/[0.07] px-3 py-2 text-left text-xs leading-relaxed text-amber-100/90">
+              Skill progress could not sync for this session. {w.skillSyncWarning}
             </div>
           )}
           <ul className="mt-5 min-h-0 flex-1 space-y-1.5 overflow-y-auto text-left">

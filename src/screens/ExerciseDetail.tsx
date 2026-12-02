@@ -7,8 +7,10 @@ import { api } from '@/lib/api/client'
 import { ExerciseLibraryItem, exerciseCommonMistakes, exerciseHowToSteps, relatedExerciseLabel } from '@/lib/exerciseCatalog'
 import { Icons } from '@/components/icons'
 import { Badge, Card, CardHeader, PageHeader } from '@/components/ui'
+import type { WorkoutLog } from '@/store/types'
 
 const skillHref = (id: string) => `/skills/${encodeURIComponent(id)}`
+const exerciseKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '')
 
 export default function ExerciseDetail() {
   const params = useParams<{ id: string }>()
@@ -17,13 +19,18 @@ export default function ExerciseDetail() {
   const returnQuery = searchParams.toString()
   const libraryHref = returnQuery ? `/exercises?${returnQuery}` : '/exercises'
   const [exercises, setExercises] = useState<ExerciseLibraryItem[]>([])
+  const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
-    api.catalog()
-      .then((catalog) => { if (active) setExercises((catalog.exercises ?? []) as ExerciseLibraryItem[]) })
+    Promise.all([api.catalog(), api.getSessions().catch(() => ({ logs: [] }))])
+      .then(([catalog, sessions]) => {
+        if (!active) return
+        setExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])
+        setSessionLogs((sessions.logs ?? []) as WorkoutLog[])
+      })
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : 'Could not load this exercise.') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -39,6 +46,23 @@ export default function ExerciseDetail() {
     }
     return [...groups.entries()]
   }, [exercise])
+  const usage = useMemo(() => {
+    if (!exercise) return null
+    const sessions = sessionLogs.flatMap((log) => {
+      const records = log.exercises.filter((item) => item.exerciseId === exercise.id || exerciseKey(item.name) === exerciseKey(exercise.name))
+      if (!records.some((item) => !item.skipped && item.sets.some((set) => set.done))) return []
+      return [{ log, records, sets: records.flatMap((item) => item.sets).filter((set) => set.done) }]
+    })
+    const completedSets = sessions.flatMap((session) => session.sets)
+    return {
+      sessions,
+      count: sessions.length,
+      sets: completedSets.length,
+      reps: completedSets.reduce((total, set) => total + (set.reps ?? 0), 0),
+      hold: completedSets.reduce((total, set) => total + (set.holdSeconds ?? 0), 0),
+      lastDate: sessions.map((session) => session.log.date).sort().slice(-1)[0] ?? null,
+    }
+  }, [exercise, sessionLogs])
 
   if (loading) return <Card className="h-64 animate-pulse" />
   if (error) return <Card className="p-5 text-sm text-red-300">{error}</Card>
@@ -145,6 +169,33 @@ export default function ExerciseDetail() {
 
         <aside className="space-y-4">
           <Card className="p-4 sm:p-5">
+            <CardHeader title="Your exercise history" subtitle="Actual completed sets from every logged workout source." icon="BarChart3" />
+            {usage?.count ? (
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Metric label="Sessions" value={String(usage.count)} />
+                  <Metric label="Completed sets" value={String(usage.sets)} />
+                  {usage.reps > 0 && <Metric label="Total reps" value={String(usage.reps)} />}
+                  {usage.hold > 0 && <Metric label="Time held" value={`${Math.floor(usage.hold / 60)}m ${usage.hold % 60}s`} />}
+                </div>
+                {usage.lastDate && <p className="mt-3 text-[11px] text-muted">Last trained {usage.lastDate}</p>}
+                <ul className="mt-3 divide-y divide-line">
+                  {usage.sessions.slice(0, 4).map(({ log, records }) => {
+                    const actual = records.flatMap((record) => record.sets.filter((set) => set.done).map((set) =>
+                      record.metric === 'hold' || record.metric === 'duration' ? `${set.holdSeconds ?? 0}s` : `${set.reps ?? 0} ${record.metric === 'distance' ? 'distance' : 'reps'}`
+                    )).join(' · ')
+                    return <li key={`${log.id}-${exercise.id}`} className="py-2">
+                      <div className="flex items-start justify-between gap-3 text-[11px]"><span className="min-w-0 truncate font-medium text-white">{log.title}</span><time className="shrink-0 text-muted-soft">{log.date}</time></div>
+                      <p className="mt-1 break-words text-[10px] text-lime">{actual || 'Session recorded'}</p>
+                    </li>
+                  })}
+                </ul>
+                <Link href="/history" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-lime hover:underline">View all training history<Icons.ArrowRight size={13} /></Link>
+              </>
+            ) : <p className="mt-3 text-sm text-muted">No logged sets yet. Completed sessions will appear here.</p>}
+          </Card>
+
+          <Card className="p-4 sm:p-5">
             <CardHeader title="Movement details" icon="Activity" />
             <div className="mt-4 space-y-4">
               <TagList title="Category" values={exercise.categories ?? [exercise.category]} />
@@ -164,7 +215,7 @@ export default function ExerciseDetail() {
                   </Link>
                 ))}
               </div>
-            ) : <p className="mt-3 text-sm text-muted">No direct skill link for this exercise.</p>}
+            ) : <p className="mt-3 text-sm text-muted">No skill relationship is recorded for this exercise yet.</p>}
           </Card>
 
           {exercise.video_url && (

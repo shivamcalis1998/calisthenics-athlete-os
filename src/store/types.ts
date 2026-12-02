@@ -134,6 +134,8 @@ export interface WorkoutLog {
 export interface SkillHist {
   d: ISODate // date
   t: string // text note
+  sourceSessionId?: string
+  sourceExerciseId?: string
 }
 
 // Matches the design reference's skill model.
@@ -144,6 +146,8 @@ export interface Skill {
   pct: number // 0-100 progress (editable)
   cur: number // current step index
   steps: string[] // progression ladder
+  stepExerciseIds?: (string | null)[] // movement mapped to each progression step
+  completedSteps?: boolean[] // per-rung status; harder movements may complete non-adjacent rungs
   pr: string // personal record (free text)
   note: string
   hist: SkillHist[]

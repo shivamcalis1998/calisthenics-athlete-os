@@ -1090,6 +1090,71 @@ cross join lateral (
 ) m where exists(select 1 from public.skill_catalog sk where sk.id=m.skill_id)
 on conflict(exercise_id,skill_id,relationship_type) do nothing;
 
+-- Category-wide support links connect the full exercise catalog to the skills
+-- those movements can build. These links feed usage/history; they never certify
+-- a progression rung by themselves.
+with category_skill_links(category_id, skill_id) as (
+  values
+    ('01-push-exercises','planche'),('01-push-exercises','pseudoplanche'),('01-push-exercises','ninety'),('01-push-exercises','hspu'),
+    ('02-ring-push-exercises','planche'),('02-ring-push-exercises','pseudoplanche'),('02-ring-push-exercises','ninety'),('02-ring-push-exercises','ringdips'),('02-ring-push-exercises','ringmuscleup'),('02-ring-push-exercises','hspu'),
+    ('03-dip-and-bar-push-exercises','ringdips'),('03-dip-and-bar-push-exercises','muscleup'),
+    ('04-pull-exercises','frontlever'),('04-pull-exercises','backlever'),('04-pull-exercises','muscleup'),('04-pull-exercises','onearm'),
+    ('05-ring-pull-exercises','frontlever'),('05-ring-pull-exercises','backlever'),('05-ring-pull-exercises','muscleup'),('05-ring-pull-exercises','ringmuscleup'),('05-ring-pull-exercises','onearm'),
+    ('07-planche-progressions','planche'),('07-planche-progressions','pseudoplanche'),('07-planche-progressions','ninety'),
+    ('08-front-lever-progressions','frontlever'),('08-front-lever-progressions','dragonflag'),('08-front-lever-progressions','lsit'),('08-front-lever-progressions','humanflag'),
+    ('09-back-lever-progressions','backlever'),('09-back-lever-progressions','frontlever'),('09-back-lever-progressions','dragonflag'),('09-back-lever-progressions','humanflag'),('09-back-lever-progressions','ringmuscleup'),
+    ('10-handstand-progressions','handstand'),('10-handstand-progressions','hspu'),('10-handstand-progressions','planche'),('10-handstand-progressions','ninety'),
+    ('11-human-flag-progressions','humanflag'),('11-human-flag-progressions','frontlever'),('11-human-flag-progressions','backlever'),('11-human-flag-progressions','onearm'),
+    ('12-l-sit-v-sit-and-compression','lsit'),('12-l-sit-v-sit-and-compression','dragonflag'),('12-l-sit-v-sit-and-compression','frontlever'),('12-l-sit-v-sit-and-compression','humanflag'),
+    ('13-core-exercises','dragonflag'),('13-core-exercises','lsit'),('13-core-exercises','frontlever'),('13-core-exercises','backlever'),('13-core-exercises','humanflag'),
+    ('14-leg-exercises','pistol')
+), special_links(exercise_id, skill_id) as (
+  select c.exercise_id, case when lower(e.name) like '%ring%' then 'ringmuscleup' else 'muscleup' end
+  from public.exercise_catalog_categories c join public.exercise_catalog e on e.id = c.exercise_id
+  where c.category_id = '06-muscle-up-exercises'
+  union all
+  select c.exercise_id, skill.id
+  from public.exercise_catalog_categories c
+  join public.exercise_catalog e on e.id = c.exercise_id
+  cross join lateral (values
+    ('planche'),('pseudoplanche'),('ninety'),('hspu'),('ringdips'),('ringmuscleup'),
+    ('frontlever'),('backlever'),('onearm'),('humanflag'),('lsit'),('dragonflag'),('pistol')
+  ) skill(id)
+  where c.category_id = '15-freestyle-and-dynamic-movements'
+    and (
+      (skill.id in ('planche','pseudoplanche','ninety') and lower(e.name) like '%planche%')
+      or (skill.id = 'hspu' and lower(e.name) ~ '(handstand push|hspu|pike)')
+      or (skill.id in ('ringdips','ringmuscleup') and lower(e.name) ~ '(ring.*dip|ring.*support|ring.*muscle-up)')
+      or (skill.id in ('frontlever','backlever') and lower(e.name) like '%lever%')
+      or (skill.id = 'onearm' and lower(e.name) ~ '(one-arm|archer pull)')
+      or (skill.id = 'humanflag' and lower(e.name) like '%flag%')
+      or (skill.id = 'lsit' and lower(e.name) ~ '(l-sit|v-sit|compression)')
+      or (skill.id = 'dragonflag' and lower(e.name) like '%dragon flag%')
+      or (skill.id = 'pistol' and lower(e.name) ~ '(pistol|shrimp squat)')
+    )
+  union all
+  select c.exercise_id, skill.id
+  from public.exercise_catalog_categories c
+  join public.exercise_catalog e on e.id = c.exercise_id
+  cross join lateral (values ('handstand'),('hspu'),('planche'),('backlever'),('ringdips')) skill(id)
+  where c.category_id in ('17-warm-up-and-mobility','18-recovery')
+    and (
+      (skill.id in ('handstand','hspu','planche') and lower(e.name) ~ '(wrist|shoulder|overhead)')
+      or (skill.id in ('backlever','ringdips') and lower(e.name) ~ '(shoulder|ring|scapular)')
+    )
+)
+insert into public.exercise_catalog_skills(exercise_id, skill_id, relationship_type)
+select distinct link.exercise_id, link.skill_id, 'supporting'
+from (
+  select c.exercise_id, mapped.skill_id
+  from public.exercise_catalog_categories c
+  join category_skill_links mapped on mapped.category_id = c.category_id
+  union all
+  select exercise_id, skill_id from special_links
+) link
+where exists (select 1 from public.skill_catalog skill where skill.id = link.skill_id)
+on conflict(exercise_id, skill_id, relationship_type) do nothing;
+
 update public.exercise_catalog e set
   skill_tags=coalesce((select array_agg(distinct link.skill_id order by link.skill_id)
     from public.exercise_catalog_skills link where link.exercise_id=e.id),'{}'::text[]),
@@ -1116,6 +1181,8 @@ with pairs(source_name,target_name,relationship_type,notes) as (values
 ('Ring Dip','Parallel Bar Dip','easier_variation','Parallel bars reduce ring instability while preserving the dip pattern.'),
 ('Ring Dip','Assisted Dip','regression','Use assistance to reduce load while building dip strength.'),
 ('Ring Dip','Ring RTO Dip','progression','Turn the rings out after stable ring dips.'),
+('Ring Turn-Out Support Hold','Ring RTO Dip','progression','Build a controlled turned-out support before turned-out dips.'),
+('Ring RTO Dip','Weighted Dip','progression','Add external load only after controlled turned-out ring dips.'),
 ('Assisted Dip','Negative Dip','progression','Reduce support and control the lowering phase.'),
 ('Negative Dip','Parallel Bar Dip','progression','Add full repetitions when lowering is controlled.'),
 ('Parallel Bar Dip','Forward-Lean Dip','harder_variation','Forward lean increases chest demand.'),

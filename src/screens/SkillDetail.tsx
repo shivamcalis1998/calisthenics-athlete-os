@@ -6,7 +6,7 @@
 // record, progress %, notes, visual and history — or delete the skill.
 // Saving replaces the whole skills array (how /api/skills PUT works).
 // ============================================================================
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useNavigate } from '@/components/router'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
@@ -18,9 +18,12 @@ import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 import { VIS_OPTIONS } from '@/data/skillLibrary'
 import { flattenExercises, targetLabel, orderDays, dayOrderIndex, type PlanDay } from '@/lib/plan'
+import type { ExerciseLibraryItem } from '@/lib/exerciseCatalog'
+import type { WorkoutLog } from '@/store/types'
 
-interface SkillHist { d: string; t: string }
-interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; hist: SkillHist[] }
+interface SkillHist { d: string; t: string; sourceSessionId?: string; sourceExerciseId?: string }
+interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; stepExerciseIds?: (string | null)[]; completedSteps?: boolean[]; hist: SkillHist[] }
+const exerciseKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '')
 
 export default function SkillDetail() {
   const { id } = useParams<{ id: string }>()
@@ -32,6 +35,8 @@ export default function SkillDetail() {
   const [savingStep, setSavingStep] = useState(false)
   const [editLadder, setEditLadder] = useState(false)
   const [planDays, setPlanDays] = useState<PlanDay[]>(() => cacheGet<PlanDay[]>('plan-days') ?? [])
+  const [catalogExercises, setCatalogExercises] = useState<ExerciseLibraryItem[]>([])
+  const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
@@ -43,6 +48,34 @@ export default function SkillDetail() {
   useEffect(() => {
     api.getPlan().then((r) => { const p = (r.plan ?? []) as PlanDay[]; setPlanDays(p); cacheSet('plan-days', p) }).catch(() => { /* non-blocking */ })
   }, [])
+  useEffect(() => {
+    Promise.all([api.catalog(), api.getSessions()]).then(([catalog, sessions]) => {
+      setCatalogExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])
+      setSessionLogs((sessions.logs ?? []) as WorkoutLog[])
+    }).catch(() => { /* skill progress itself remains available */ })
+  }, [])
+
+  const skill = skills.find((s) => s.id === id)
+  const skillExercises = useMemo(() => catalogExercises.filter((exercise) =>
+    (exercise.related_skills ?? []).some((related) => related.id === id)
+    || (exercise.skill_tags ?? []).includes(id)
+    || exercise.skill_tag === id
+    || (skill?.stepExerciseIds ?? []).includes(exercise.id)), [catalogExercises, id, skill?.stepExerciseIds])
+  const exerciseUsage = useMemo(() => skillExercises.map((exercise) => {
+    const matches = sessionLogs.flatMap((log) => {
+      const logged = log.exercises.filter((item) => item.exerciseId === exercise.id || exerciseKey(item.name) === exerciseKey(exercise.name))
+      if (!logged.length) return []
+      const sets = logged.flatMap((item) => item.sets).filter((set) => set.done)
+      return [{ date: log.date, sets }]
+    })
+    return {
+      exercise, sessions: matches.length,
+      sets: matches.reduce((sum, match) => sum + match.sets.length, 0),
+      reps: matches.reduce((sum, match) => sum + match.sets.reduce((n, set) => n + (set.reps ?? 0), 0), 0),
+      holdSeconds: matches.reduce((sum, match) => sum + match.sets.reduce((n, set) => n + (set.holdSeconds ?? 0), 0), 0),
+      lastDate: matches.map((match) => match.date).sort().slice(-1)[0] ?? null,
+    }
+  }).sort((a, b) => b.sessions - a.sessions || a.exercise.name.localeCompare(b.exercise.name)), [skillExercises, sessionLogs])
 
   const scheduleSave = (arr: Skill[]) => {
     if (timer.current) clearTimeout(timer.current)
@@ -54,8 +87,11 @@ export default function SkillDetail() {
     const next = prev.map((s) => {
       if (s.id !== id) return s
       const changed = fn(s)
-      const current = Math.max(0, Math.min(changed.cur, changed.steps.length))
-      return { ...changed, pct: changed.steps.length ? Math.round((current / changed.steps.length) * 100) : 0 }
+      const completedSteps = changed.completedSteps ?? changed.steps.map((_, index) => index < changed.cur)
+      const firstIncomplete = completedSteps.findIndex((completed) => !completed)
+      const current = firstIncomplete < 0 ? completedSteps.length : firstIncomplete
+      const pct = completedSteps.length ? Math.round(completedSteps.filter(Boolean).length * 100 / completedSteps.length) : 0
+      return { ...changed, completedSteps, cur: current, pct }
     })
     cacheSet('skills', next); scheduleSave(next); return next
   })
@@ -63,21 +99,28 @@ export default function SkillDetail() {
 
   if (loading && skills.length === 0) return <SkillDetailSkeleton />
 
-  const skill = skills.find((s) => s.id === id)
   if (!skill) {
     return <div className="animate-fade-in"><Card className="p-8"><EmptyState icon="SearchX" title="Skill not found" description="It may have been removed." action={<Link to="/skills" className="text-sm font-semibold text-lime">← Back to Skills Lab</Link>} /></Card></div>
   }
-  const cur = Math.max(0, Math.min(skill.cur, skill.steps.length))
-  const progressPct = skill.steps.length ? Math.round((cur / skill.steps.length) * 100) : 0
+  const completedSteps = skill.completedSteps ?? skill.steps.map((_, index) => index < skill.cur)
+  const firstIncomplete = completedSteps.findIndex((completed) => !completed)
+  const cur = firstIncomplete < 0 ? completedSteps.length : firstIncomplete
+  const progressPct = skill.steps.length ? Math.round(completedSteps.filter(Boolean).length * 100 / skill.steps.length) : 0
+  const nextStepIndex = skill.steps.findIndex((_, index) => index > cur && !completedSteps[index])
   const completeStep = () => {
     const result = stepResult.trim()
     if (!result) { toast.error('Enter the time or reps you achieved'); return }
     if (cur >= skill.steps.length) { toast.success('All progression steps are complete'); return }
-    const nextCur = cur + 1
+    const nextCompleted = [...completedSteps]
+    nextCompleted[cur] = true
+    const nextIncomplete = nextCompleted.findIndex((completed) => !completed)
+    const nextCur = nextIncomplete < 0 ? nextCompleted.length : nextIncomplete
+    const nextPct = nextCompleted.length ? Math.round(nextCompleted.filter(Boolean).length * 100 / nextCompleted.length) : 0
     const next = skills.map((s) => s.id === id ? {
       ...s,
       cur: nextCur,
-      pct: Math.round((nextCur / s.steps.length) * 100),
+      pct: nextPct,
+      completedSteps: nextCompleted,
       pr: result,
       hist: [...(s.hist ?? []), { d: new Date().toISOString().slice(0, 10), t: `${s.steps[cur]} — ${result}` }],
     } : s)
@@ -86,7 +129,7 @@ export default function SkillDetail() {
     setStepResult('')
     setSavingStep(true)
     saveNow(next).then(() => {
-      toast.success(nextCur >= skill.steps.length ? 'Skill mastered!' : 'Step saved. Next step unlocked.')
+      toast.success(nextCompleted.every(Boolean) ? 'Skill mastered!' : 'Step saved. Next step unlocked.')
     }).catch(() => { setStepResult(result); toast.error('Could not save step') }).finally(() => setSavingStep(false))
   }
   const addHist = () => {
@@ -97,20 +140,34 @@ export default function SkillDetail() {
 
   // --- ladder editing -------------------------------------------------------
   const setStep = (i: number, label: string) => apply((s) => { const steps = [...s.steps]; steps[i] = label; return { ...s, steps } })
+  const setStepExercise = (i: number, exerciseId: string) => apply((s) => {
+    const stepExerciseIds = [...(s.stepExerciseIds ?? Array(s.steps.length).fill(null))]
+    stepExerciseIds[i] = exerciseId || null
+    return { ...s, stepExerciseIds }
+  })
   const addStep = () => apply((s) => {
     const steps = [...s.steps, `Step ${s.steps.length + 1}`]
-    return { ...s, steps, pct: Math.round((Math.min(s.cur, steps.length) / steps.length) * 100) }
+    return {
+      ...s, steps,
+      completedSteps: [...(s.completedSteps ?? s.steps.map((_, index) => index < s.cur)), false],
+      stepExerciseIds: [...(s.stepExerciseIds ?? Array(s.steps.length).fill(null)), null],
+    }
   })
   const removeStep = (i: number) => apply((s) => {
     if (s.steps.length <= 1) { toast.error('Keep at least one step'); return s }
     const steps = s.steps.filter((_, j) => j !== i)
-    const curStep = s.cur > i ? s.cur - 1 : Math.min(s.cur, steps.length)
-    return { ...s, steps, cur: curStep, pct: Math.round((curStep / steps.length) * 100) }
+    const completedSteps = (s.completedSteps ?? s.steps.map((_, index) => index < s.cur)).filter((_, j) => j !== i)
+    const stepExerciseIds = (s.stepExerciseIds ?? Array(s.steps.length).fill(null)).filter((_, j) => j !== i)
+    return { ...s, steps, completedSteps, stepExerciseIds }
   })
   const moveStep = (i: number, dir: -1 | 1) => apply((s) => {
     const j = i + dir; if (j < 0 || j >= s.steps.length) return s
     const steps = [...s.steps];[steps[i], steps[j]] = [steps[j], steps[i]]
-    return { ...s, steps }
+    const completedSteps = [...(s.completedSteps ?? s.steps.map((_, index) => index < s.cur))]
+    ;[completedSteps[i], completedSteps[j]] = [completedSteps[j], completedSteps[i]]
+    const stepExerciseIds = [...(s.stepExerciseIds ?? Array(s.steps.length).fill(null))]
+    ;[stepExerciseIds[i], stepExerciseIds[j]] = [stepExerciseIds[j], stepExerciseIds[i]]
+    return { ...s, steps, completedSteps, stepExerciseIds }
   })
 
   const deleteSkill = () => {
@@ -121,8 +178,12 @@ export default function SkillDetail() {
   }
 
   // Coordination: every weekly-plan exercise tagged with this skill.
+  const relatedExerciseIds = new Set(skillExercises.map((exercise) => exercise.id))
+  const relatedExerciseNames = new Set(skillExercises.map((exercise) => exerciseKey(exercise.name)))
   const linked = orderDays(planDays)
-    .flatMap((d) => flattenExercises(d).filter((e) => e.skillTag === id).map((e) => ({ day: `Day ${dayOrderIndex(d.key)}`, ex: e })))
+    .flatMap((d) => flattenExercises(d).filter((e) =>
+      e.skillTag === id || relatedExerciseIds.has(e.id) || relatedExerciseNames.has(exerciseKey(e.name))
+    ).map((e) => ({ day: `Day ${dayOrderIndex(d.key)}`, ex: e })))
 
   return (
     <Stagger className="pb-16">
@@ -166,15 +227,28 @@ export default function SkillDetail() {
 
         {/* Progression ladder */}
         <Card className="p-5">
-          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, reorder or remove rungs' : 'Complete each step to unlock the next'} icon="ListOrdered" className="px-0 pt-0"
+          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, map an exercise, reorder or remove rungs' : 'Mapped workout exercises complete matching rungs automatically'} icon="ListOrdered" className="px-0 pt-0"
             action={<Button variant={editLadder ? 'primary' : 'ghost'} size="sm" icon={editLadder ? 'Check' : 'Pencil'} onClick={() => setEditLadder((v) => !v)}>{editLadder ? 'Done' : 'Edit'}</Button>} />
           <ol className="mt-4 space-y-1.5">
             {skill.steps.map((st, i) => (
               <li key={i}>
                 {editLadder ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-line px-2 py-1.5">
+                  <div className="flex min-w-0 items-start gap-2 rounded-xl border border-line px-2 py-1.5">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-500 text-[11px] font-bold text-muted-soft">{i + 1}</span>
-                    <Input className="h-9 flex-1" value={st} onChange={(e) => setStep(i, e.target.value)} />
+                    <div className="min-w-0 flex-1">
+                      <Input className="h-9 w-full" value={st} onChange={(e) => setStep(i, e.target.value)} />
+                      <Select aria-label={`Exercise mapped to ${st}`} className="mt-1.5 h-8 w-full text-[11px]" value={skill.stepExerciseIds?.[i] ?? ''} onChange={(e) => setStepExercise(i, e.target.value)}>
+                        <option value="">Auto-match exercise name</option>
+                        {catalogExercises.some((exercise) => (exercise.related_skills ?? []).some((related) => related.id === skill.id)) && (
+                          <optgroup label="Already linked to this skill">
+                            {catalogExercises.filter((exercise) => (exercise.related_skills ?? []).some((related) => related.id === skill.id)).map((exercise) => <option key={exercise.id} value={exercise.id}>{exercise.name}</option>)}
+                          </optgroup>
+                        )}
+                        <optgroup label="All exercise library movements">
+                          {catalogExercises.filter((exercise) => !(exercise.related_skills ?? []).some((related) => related.id === skill.id)).map((exercise) => <option key={exercise.id} value={exercise.id}>{exercise.name}</option>)}
+                        </optgroup>
+                      </Select>
+                    </div>
                     <div className="flex shrink-0 items-center">
                       <button onClick={() => moveStep(i, -1)} disabled={i === 0} className="rounded-md p-1.5 text-muted hover:bg-ink-600 hover:text-white disabled:opacity-30" aria-label="Move up"><Icons.ChevronUp size={15} /></button>
                       <button onClick={() => moveStep(i, 1)} disabled={i === skill.steps.length - 1} className="rounded-md p-1.5 text-muted hover:bg-ink-600 hover:text-white disabled:opacity-30" aria-label="Move down"><Icons.ChevronDown size={15} /></button>
@@ -183,11 +257,11 @@ export default function SkillDetail() {
                   </div>
                 ) : (
                   <div className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line'}`}>
-                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < cur ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
-                      {i < cur ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${completedSteps[i] ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
+                      {completedSteps[i] ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
                     </span>
                     <span className="flex-1 text-sm font-medium text-white">{st}</span>
-                    {i < cur ? <Badge tone="lime">Complete</Badge> : i === cur && cur < skill.steps.length ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
+                    {completedSteps[i] ? <Badge tone="lime">Complete</Badge> : i === cur ? <Badge tone="lime">Current</Badge> : null}
                   </div>
                 )}
               </li>
@@ -208,7 +282,7 @@ export default function SkillDetail() {
               <div>
                 <span className="label mb-1.5 block">Next step</span>
                 <div className="flex min-h-11 items-center rounded-xl border border-line bg-ink-700/60 px-3.5 text-sm font-medium text-white">
-                  {cur < skill.steps.length - 1 ? skill.steps[cur + 1] : cur >= skill.steps.length ? 'Mastered' : 'Final step'}
+                  {cur >= skill.steps.length ? 'Mastered' : nextStepIndex >= 0 ? skill.steps[nextStepIndex] : 'No later steps remain'}
                 </div>
               </div>
             </div>
@@ -225,7 +299,7 @@ export default function SkillDetail() {
                 <span className="text-sm font-bold text-lime">{progressPct}%</span>
               </div>
               <ProgressBar value={progressPct} />
-              <p className="mt-1 text-[11px] text-muted-soft">{cur} of {skill.steps.length} steps complete</p>
+              <p className="mt-1 text-[11px] text-muted-soft">{completedSteps.filter(Boolean).length} of {skill.steps.length} steps complete</p>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted">Latest result: <span className="font-medium text-white">{skill.pr || '—'}</span></p>
@@ -251,9 +325,10 @@ export default function SkillDetail() {
           {skill.hist.length ? (
             <ul className="mt-4 space-y-1.5">
               {[...skill.hist].reverse().map((x, i) => (
-                <li key={i} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
+                <li key={i} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
                   <span className="shrink-0 text-xs text-muted-soft">{x.d}</span>
                   <span className="min-w-0 flex-1 text-white">{x.t}</span>
+                  {x.sourceSessionId && <Link to="/history" className="shrink-0 text-[11px] font-semibold text-lime hover:underline">View session</Link>}
                 </li>
               ))}
             </ul>
@@ -286,6 +361,40 @@ export default function SkillDetail() {
             <p className="text-sm text-muted">No plan exercises are linked to this skill yet.</p>
             <p className="mt-1 text-[12px] text-muted-soft">Open the <Link to="/plan" className="font-semibold text-lime hover:underline">Training Plan</Link>, add or edit an exercise, and set <span className="text-white">Develops skill → {skill.name}</span>.</p>
           </div>
+        )}
+      </Card>
+
+      <Card className="mt-4 p-5">
+        <CardHeader title="Related exercise usage" subtitle="Direct, supporting, easier, harder, and alternative movements linked to this skill." icon="Network" />
+        {exerciseUsage.length ? (
+          <ul className="mt-3 divide-y divide-line">
+            {exerciseUsage.map((usage) => {
+              const skillRelation = usage.exercise.related_skills?.find((item) => item.id === skill.id)?.relationship_type
+              const exerciseRelations = [...new Set((usage.exercise.related_exercises ?? []).map((item) => item.relationship_type.replace(/_/g, ' ')))]
+              const relation = skillRelation && skillRelation !== 'related_skill' && skillRelation !== 'progression_step'
+                ? skillRelation.replace(/_/g, ' ')
+                : skillRelation === 'progression_step' ? 'mapped ladder step' : exerciseRelations.join(' · ') || 'related exercise'
+              const volume = [
+                usage.reps ? `${usage.reps} reps` : null,
+                usage.holdSeconds ? `${usage.holdSeconds}s held` : null,
+              ].filter(Boolean).join(' · ')
+              return (
+                <li key={usage.exercise.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/exercises/${encodeURIComponent(usage.exercise.id)}`} className="text-sm font-semibold text-white hover:text-lime">{usage.exercise.name}</Link>
+                    <p className="mt-0.5 text-[10px] capitalize text-muted-soft">{relation}{usage.lastDate ? ` · last trained ${usage.lastDate}` : ' · not logged yet'}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge tone="muted">{usage.sessions} sessions</Badge>
+                    <Badge tone="muted">{usage.sets} sets</Badge>
+                    {volume && <Badge tone="lime">{volume}</Badge>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-muted">No library exercises are linked yet. Map ladder steps in Edit, or add skill relationships in the Exercise Library.</p>
         )}
       </Card>
     </Stagger>

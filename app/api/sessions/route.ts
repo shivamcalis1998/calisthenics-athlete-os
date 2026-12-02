@@ -97,7 +97,15 @@ export async function POST(req: Request) {
         if (e2) throw new Error(e2.message)
       }
     }
-    return json({ id: logId })
+    const { data: skillSync, error: skillSyncError } = await supabase.rpc('sync_workout_skill_progress', {
+      target_user: userId,
+      target_log: logId,
+    })
+    return json({
+      id: logId,
+      skillAdvances: skillSync?.advances ?? [],
+      skillSyncError: skillSyncError ? 'Apply supabase/schema/26_intelligent_skill_sync.sql to enable automatic skill synchronization.' : undefined,
+    })
   })
 }
 

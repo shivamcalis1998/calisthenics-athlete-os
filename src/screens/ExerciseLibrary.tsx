@@ -21,12 +21,16 @@ const localISODate = () => {
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '')
 
 function linkedSkill(exercise: ExerciseLibraryItem, skills: Skill[]): string | undefined {
+  return linkedSkills(exercise, skills)[0]
+}
+
+function linkedSkills(exercise: ExerciseLibraryItem, skills: Skill[]): string[] {
   const references = [
-    ...(exercise.related_skills ?? []).map((item) => item.name),
+    ...(exercise.related_skills ?? []).flatMap((item) => [item.id, item.name]),
     ...(exercise.skill_tags ?? []),
     exercise.skill_tag ?? '',
   ].map(normalize).filter(Boolean)
-  return skills.find((skill) => references.some((reference) => reference === normalize(skill.id) || reference === normalize(skill.name)))?.id
+  return skills.filter((skill) => references.some((reference) => reference === normalize(skill.id) || reference === normalize(skill.name))).map((skill) => skill.id)
 }
 
 function makeLibrarySession(selected: ExerciseLibraryItem[], skills: Skill[], title: string): PlanDay {
@@ -64,9 +68,10 @@ export default function ExerciseLibrary() {
   const [activeWorkout, setActiveWorkout] = useState<PlanDay | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [lastSession, setLastSession] = useState<WorkoutLog | null>(null)
+  const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
   const [progressionUpdates, setProgressionUpdates] = useState<string[]>([])
   const [trackedSkills, setTrackedSkills] = useState<string[]>([])
-  const [progressionBaseline, setProgressionBaseline] = useState<Record<string, number>>({})
+  const [progressionBaseline, setProgressionBaseline] = useState<Record<string, boolean[]>>({})
   const [workoutLaunchAt, setWorkoutLaunchAt] = useState(0)
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -90,9 +95,11 @@ export default function ExerciseLibrary() {
 
   useEffect(() => {
     let active = true
-    api.catalog()
-      .then((catalog) => {
-        if (active) setExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])
+    Promise.all([api.catalog(), api.getSessions().catch(() => ({ logs: [] }))])
+      .then(([catalog, sessions]) => {
+        if (!active) return
+        setExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])
+        setSessionLogs((sessions.logs ?? []) as WorkoutLog[])
       })
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : 'Could not load the exercise library.') })
       .finally(() => { if (active) setLoading(false) })
@@ -141,6 +148,21 @@ export default function ExerciseLibrary() {
     const exercise = exercises.find((item) => item.id === id)
     return exercise ? [exercise] : []
   }), [exercises, selectedIds])
+  const usageByExercise = useMemo(() => new Map(exercises.map((exercise) => {
+    const matching = sessionLogs.flatMap((log) => {
+      const logged = log.exercises.filter((item) => item.exerciseId === exercise.id || normalize(item.name) === normalize(exercise.name))
+      if (!logged.some((item) => !item.skipped && item.sets.some((set) => set.done))) return []
+      const sets = logged.flatMap((item) => item.sets).filter((set) => set.done)
+      return [{ date: log.date, sets }]
+    })
+    return [exercise.id, {
+      sessions: matching.length,
+      sets: matching.reduce((sum, session) => sum + session.sets.length, 0),
+      reps: matching.reduce((sum, session) => sum + session.sets.reduce((total, set) => total + (set.reps ?? 0), 0), 0),
+      hold: matching.reduce((sum, session) => sum + session.sets.reduce((total, set) => total + (set.holdSeconds ?? 0), 0), 0),
+      lastDate: matching.map((session) => session.date).sort().slice(-1)[0] ?? null,
+    }] as const
+  })), [exercises, sessionLogs])
   const sessionTitle = [muscle, difficulty, skill].filter(Boolean).join(' · ') || 'Selected exercises'
 
   const toggleSelected = (exerciseId: string) => {
@@ -170,9 +192,11 @@ export default function ExerciseLibrary() {
       const logs = (sessionResult.logs ?? []) as WorkoutLog[]
       const coach = buildAdaptiveSession(baseDay, checkIn, logs as RecentWorkout[])
       const day = mode === 'adaptive' ? coach.day : baseDay
-      const linked = [...new Set(day.sections.flatMap((section) => section.exercises.map((exercise) => exercise.skillTag).filter((value): value is string => !!value)))]
+      const linked = [...new Set(selectedExercises.flatMap((exercise) => linkedSkills(exercise, skills)))]
       setTrackedSkills(linked.map((id) => skills.find((item) => item.id === id)?.name ?? id))
-      setProgressionBaseline(Object.fromEntries(skills.filter((item) => linked.includes(item.id)).map((item) => [item.id, item.cur])))
+      setProgressionBaseline(Object.fromEntries(skills.filter((item) => linked.includes(item.id)).map((item) => [
+        item.id, item.completedSteps ?? item.steps.map((_, index) => index < item.cur),
+      ])))
       setWorkoutLaunchAt(Date.now())
       setActiveWorkout(day)
       if (mode === 'adaptive') {
@@ -192,6 +216,7 @@ export default function ExerciseLibrary() {
     try {
       const [sessionResult, skillResult] = await Promise.all([api.getSessions(), api.getSkills()])
       const logs = (sessionResult.logs ?? []) as WorkoutLog[]
+      setSessionLogs(logs)
       const latest = logs
         .filter((log) => log.dayKey === 'skill-lab' && (!log.startedAt || new Date(log.startedAt).getTime() >= startedAt - 2000))
         .sort((a, b) => (b.startedAt ?? b.date).localeCompare(a.startedAt ?? a.date))[0]
@@ -201,8 +226,10 @@ export default function ExerciseLibrary() {
       cacheSet('skills', skills)
       setProgressionUpdates(skills.flatMap((item) => {
         const before = progressionBaseline[item.id]
-        if (before == null || item.cur <= before) return []
-        return [`${item.name}: ${item.steps[before] ?? 'current step'} → ${item.steps[item.cur] ?? 'Mastered'}`]
+        if (!before) return []
+        const after = item.completedSteps ?? item.steps.map((_, index) => index < item.cur)
+        const newlyCompleted = after.flatMap((done, index) => done && !before[index] ? [item.steps[index]] : [])
+        return newlyCompleted.length ? [`${item.name}: ${newlyCompleted.join(', ')}`] : []
       }))
     } catch { /* workout is already saved by the trainer */ }
   }
@@ -293,12 +320,16 @@ export default function ExerciseLibrary() {
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   <Badge tone={exercise.difficulty === 'Elite' || exercise.difficulty === 'Advanced' ? 'amber' : exercise.difficulty === 'Beginner' ? 'blue' : 'muted'}>{exercise.difficulty}</Badge>
                   {exercise.equipment?.slice(0, 1).map((item) => <Badge key={item}>{item}</Badge>)}
-                  {exercise.related_skills?.slice(0, 1).map((item) => <Badge key={item.id} tone="lime">{item.name}</Badge>)}
+                  {exercise.related_skills?.map((item) => <Badge key={item.id} tone="lime">{item.name}</Badge>)}
                 </div>
                 <div className="mt-3 text-[11px] text-muted-soft">
                   {exercise.metric === 'hold' ? `${exercise.default_sets} sets · ${exercise.default_hold ?? '—'} sec` : exercise.metric === 'duration' ? `Duration · ${exercise.default_hold ?? '—'} sec` : `${exercise.default_sets} sets · ${exercise.default_reps ?? '—'} ${exercise.metric}`}
                   {exercise.related_exercises?.length ? ` · ${exercise.related_exercises.length} related` : ''}
                 </div>
+                {(() => {
+                  const usage = usageByExercise.get(exercise.id)
+                  return usage?.sessions ? <p className="mt-2 text-[10px] font-medium text-muted">Your usage · {usage.sessions} session{usage.sessions === 1 ? '' : 's'} · {usage.sets} sets{usage.reps ? ` · ${usage.reps} reps` : ''}{usage.hold ? ` · ${usage.hold}s held` : ''}{usage.lastDate ? ` · last ${usage.lastDate}` : ''}</p> : null
+                })()}
               </Card>
           })}
         </div>

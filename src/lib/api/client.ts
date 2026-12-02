@@ -67,7 +67,7 @@ export const api = {
 
   // sessions
   getSessions: () => get<any>('/api/sessions'),
-  saveSession: (log: unknown) => post<{ id: string }>('/api/sessions', { log }),
+  saveSession: (log: unknown) => post<{ id: string; skillAdvances: string[]; skillSyncError?: string }>('/api/sessions', { log }),
   deleteSession: (id: string) => del(`/api/sessions?id=${encodeURIComponent(id)}`),
   getActiveSession: () => get<any>('/api/sessions/active'),
   saveActiveSession: (session: unknown) => put('/api/sessions/active', { session }),

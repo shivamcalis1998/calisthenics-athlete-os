@@ -127,7 +127,12 @@ export async function GET() {
       id: sk.skill_id, name: sk.name, vis: sk.vis, pct: sk.pct, cur: sk.cur_step,
       pr: sk.pr, note: sk.note,
       steps: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => x.label),
-      hist: hist.filter((x) => x.skill_id === sk.skill_id).map((x) => ({ d: x.date, t: x.text })),
+      stepExerciseIds: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => x.exercise_id ?? null),
+      completedSteps: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => !!x.completed),
+      hist: hist.filter((x) => x.skill_id === sk.skill_id).map((x) => ({
+        d: x.date, t: x.text, sourceSessionId: x.source_session_id ?? undefined,
+        sourceExerciseId: x.source_exercise_id ?? undefined,
+      })),
     }))
 
     // ---- metrics ----

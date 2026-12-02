@@ -32,6 +32,8 @@ export async function GET() {
       exerciseCategoryLinks,
       exerciseRelationships,
       exerciseSkillLinks,
+      userSkillSteps,
+      userSkills,
     ] = await Promise.all([
       supabase.from('exercise_catalog').select('*').order('sort'),
       supabase.from('skill_catalog').select('*').order('sort'),
@@ -49,6 +51,8 @@ export async function GET() {
       supabase.from('exercise_catalog_categories').select('*').order('sort_index'),
       supabase.from('exercise_relationships').select('*'),
       supabase.from('exercise_catalog_skills').select('*'),
+      supabase.from('user_skill_steps').select('skill_id,exercise_id').not('exercise_id', 'is', null),
+      supabase.from('user_skills').select('skill_id,name'),
     ])
 
     // Attach each skill's ladder steps.
@@ -58,10 +62,57 @@ export async function GET() {
     const categoryLinks = optionalRows(exerciseCategoryLinks)
     const relationshipRows = optionalRows(exerciseRelationships)
     const exerciseSkillRows = optionalRows(exerciseSkillLinks)
+    const userStepRows = optionalRows(userSkillSteps)
+    const userSkillRows = optionalRows(userSkills)
     const skillNameById = new Map((skillRows as { id: string; name?: string }[]).map((s) => [s.id, s.name ?? s.id]))
-    const exerciseRows = must(exercises) as { id: string; name: string; category?: string }[]
+    ;(userSkillRows as { skill_id: string; name: string }[]).forEach((skill) => skillNameById.set(skill.skill_id, skill.name || skill.skill_id))
+    const exerciseRows = must(exercises) as { id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null }[]
     const categoryNameById = new Map((categoryRows as { id: string; name: string }[]).map((c) => [c.id, c.name]))
     const exerciseNameById = new Map(exerciseRows.map((e) => [e.id, e]))
+    const skillsByExercise = new Map<string, Map<string, string>>()
+    const addExerciseSkill = (exerciseId: string, skillId: string, relationshipType: string) => {
+      if (!skillNameById.has(skillId)) return
+      const linked = skillsByExercise.get(exerciseId) ?? new Map<string, string>()
+      if (!linked.has(skillId) || relationshipType !== 'related_skill') linked.set(skillId, relationshipType)
+      skillsByExercise.set(exerciseId, linked)
+    }
+    ;(exerciseSkillRows as { exercise_id: string; skill_id: string; relationship_type: string }[])
+      .forEach((link) => addExerciseSkill(link.exercise_id, link.skill_id, link.relationship_type))
+    ;(userStepRows as { exercise_id: string; skill_id: string }[])
+      .forEach((step) => step.exercise_id && addExerciseSkill(step.exercise_id, step.skill_id, 'progression_step'))
+    exerciseRows.forEach((exercise) => {
+      ;[...(exercise.skill_tags ?? []), exercise.skill_tag ?? ''].filter(Boolean)
+        .forEach((skillId) => addExerciseSkill(exercise.id, skillId, 'related_skill'))
+    })
+
+    // Propagate skill links through explicit exercise relationships so an
+    // accessory, regression, alternative, or harder variation stays connected
+    // even when it is not one of the named ladder rungs.
+    const exerciseNeighbors = new Map<string, Set<string>>()
+    for (const relation of relationshipRows as { source_exercise_id: string; target_exercise_id: string; relationship_type: string }[]) {
+      if (relation.relationship_type === 'related_movement_pattern') continue
+      const source = exerciseNeighbors.get(relation.source_exercise_id) ?? new Set<string>()
+      const target = exerciseNeighbors.get(relation.target_exercise_id) ?? new Set<string>()
+      source.add(relation.target_exercise_id)
+      target.add(relation.source_exercise_id)
+      exerciseNeighbors.set(relation.source_exercise_id, source); exerciseNeighbors.set(relation.target_exercise_id, target)
+    }
+    const directSkillSeeds = [...skillsByExercise.entries()].flatMap(([exerciseId, skills]) =>
+      [...skills.keys()].map((skillId) => [exerciseId, skillId] as const))
+    for (const [rootId, skillId] of directSkillSeeds) {
+      const expanded = new Set([rootId])
+      const queue = [rootId]
+      for (let index = 0; index < queue.length; index++) {
+        const current = queue[index]
+        for (const neighbor of exerciseNeighbors.get(current) ?? []) {
+          if (exerciseNameById.has(neighbor)) addExerciseSkill(neighbor, skillId, 'related_skill')
+          if (!expanded.has(neighbor)) {
+            expanded.add(neighbor)
+            queue.push(neighbor)
+          }
+        }
+      }
+    }
     const enhancedExercises = exerciseRows.map((exercise) => {
       const categories = (categoryLinks as { exercise_id: string; category_id: string; sort_index: number }[])
         .filter((link) => link.exercise_id === exercise.id)
@@ -84,9 +135,8 @@ export async function GET() {
             notes: link.notes ?? null,
           }]
         })
-      const relatedSkills = (exerciseSkillRows as { exercise_id: string; skill_id: string; relationship_type: string }[])
-        .filter((link) => link.exercise_id === exercise.id)
-        .map((link) => ({ id: link.skill_id, name: skillNameById.get(link.skill_id) ?? link.skill_id, relationship_type: link.relationship_type }))
+      const relatedSkills = [...(skillsByExercise.get(exercise.id) ?? new Map<string, string>())]
+        .map(([skillId, relationshipType]) => ({ id: skillId, name: skillNameById.get(skillId) ?? skillId, relationship_type: relationshipType }))
       return { ...exercise, categories: categories.length ? categories : [exercise.category ?? 'General'], related_exercises: relatedExercises, related_skills: relatedSkills }
     })
     const skillsWithSteps = skillRows.map((s) => ({

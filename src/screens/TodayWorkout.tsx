@@ -241,7 +241,7 @@ export default function TodayWorkout() {
 
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-soft"><Icons.Lightbulb size={13} /> Skill steps advance after two consecutive target sessions.</span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-soft"><Icons.Lightbulb size={13} /> Logged sets update linked skill practice; ladder steps advance when their mapped target is met.</span>
             {!checkIn && !dd.isRest && <Link to="/recovery" className="inline-flex items-center gap-1 text-xs font-semibold text-lime hover:underline">Log today&apos;s recovery <Icons.ChevronRight size={13} /></Link>}
           </div>
         </div>
