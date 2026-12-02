@@ -21,6 +21,17 @@ function mapExercise(e: any) {
   }
 }
 
+function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
+
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
     const [days, sections, exs] = await Promise.all([
@@ -30,17 +41,19 @@ export async function GET() {
     ])
     const secRows = must(sections) as any[]
     const exRows = must(exs) as any[]
+    const sectionsByDay = groupBy(secRows, (row) => row.day_key)
+    const exercisesByDay = groupBy(exRows, (row) => row.day_key)
+    const exercisesBySection = groupBy(exRows.filter((row) => row.section_id), (row) => row.section_id)
 
     const plan = (must(days) as any[]).map((d) => {
-      const daySecs = secRows.filter((s) => s.day_key === d.key)
+      const daySecs = sectionsByDay.get(d.key) ?? []
       const builtSections = daySecs.map((s) => ({
         id: s.id, name: s.name,
-        exercises: exRows.filter((e) => e.day_key === d.key && e.section_id === s.id).map(mapExercise),
+        exercises: (exercisesBySection.get(s.id) ?? []).filter((e) => e.day_key === d.key).map(mapExercise),
       }))
       // Any exercises not attached to a known section → a trailing "Exercises" group.
-      const orphan = exRows.filter(
-        (e) => e.day_key === d.key && !daySecs.some((s) => s.id === e.section_id),
-      )
+      const daySectionIds = new Set(daySecs.map((section) => section.id))
+      const orphan = (exercisesByDay.get(d.key) ?? []).filter((e) => !daySectionIds.has(e.section_id))
       if (orphan.length) {
         builtSections.push({ id: `${d.key}-unsectioned`, name: 'Exercises', exercises: orphan.map(mapExercise) })
       }

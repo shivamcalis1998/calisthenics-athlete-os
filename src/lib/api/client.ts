@@ -4,6 +4,30 @@
 // Supabase directly — so everything flows through the backend endpoints.
 // ============================================================================
 
+import { useAuth } from '@/store/useAuth'
+
+type CacheEntry = { expiresAt: number; value: unknown }
+const responseCache = new Map<string, CacheEntry>()
+const pendingGets = new Map<string, Promise<unknown>>()
+const requestVersions = new Map<string, number>()
+
+function requestKey(path: string) {
+  return `${useAuth.getState().user?.id ?? 'anonymous'}:${path}`
+}
+
+function invalidate(paths: string[]) {
+  const match = new Set(paths)
+  const keys = new Set([...responseCache.keys(), ...pendingGets.keys()])
+  for (const key of keys) {
+    const path = key.slice(key.indexOf(':') + 1)
+    if (match.has('*') || match.has(path) || match.has(path.split('?')[0])) {
+      responseCache.delete(key)
+      pendingGets.delete(key)
+      requestVersions.set(key, (requestVersions.get(key) ?? 0) + 1)
+    }
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -23,17 +47,61 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T
 }
 
-const get = <T>(p: string) => req<T>(p)
+const TTL: Record<string, number> = {
+  '/api/catalog': 5 * 60_000,
+  '/api/dashboard': 8_000,
+  '/api/progress': 8_000,
+  '/api/usage': 30_000,
+  '/api/usage/days': 30_000,
+  '/api/sessions': 20_000,
+  '/api/skills': 15_000,
+}
+
+const get = <T>(p: string): Promise<T> => {
+  const key = requestKey(p)
+  const cached = responseCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value as T)
+  const pending = pendingGets.get(key)
+  if (pending) return pending as Promise<T>
+  const version = requestVersions.get(key) ?? 0
+  const request = req<T>(p).then((value) => {
+    if ((requestVersions.get(key) ?? 0) === version) {
+      const ttl = TTL[p] ?? (p.startsWith('/api/usage/days?') ? TTL['/api/usage/days'] : 8_000)
+      responseCache.set(key, { value, expiresAt: Date.now() + ttl })
+    }
+    return value
+  }).finally(() => { if (pendingGets.get(key) === request) pendingGets.delete(key) })
+  pendingGets.set(key, request)
+  return request
+}
 const getWithSkillHistorySync = async <T>(path: string): Promise<T> => {
   let result = await get<any>(path)
   // Each request syncs at most ten older sessions to avoid database statement
   // timeouts; repeat until this user's history has been fully reconciled.
-  while (result?.skillSyncPending) result = await get<any>(path)
+  while (result?.skillSyncPending) {
+    invalidate([path])
+    result = await get<any>(path)
+  }
   return result as T
 }
-const put = <T>(p: string, body: unknown) => req<T>(p, { method: 'PUT', body: JSON.stringify(body) })
-const post = <T>(p: string, body?: unknown) => req<T>(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined })
-const del = <T>(p: string) => req<T>(p, { method: 'DELETE' })
+function invalidateForMutation(path: string) {
+  const route = path.split('?')[0]
+  if (route === '/api/reset' || route === '/api/account/delete') {
+    invalidate(['*'])
+    return
+  }
+  invalidate([route, '/api/bootstrap', '/api/dashboard'])
+  if (['/api/sessions', '/api/skills', '/api/day-completions', '/api/recovery', '/api/cardio', '/api/metrics', '/api/plan', '/api/programme'].includes(route)) {
+    invalidate(['/api/usage', '/api/usage/days'])
+  }
+  if (route === '/api/sessions') invalidate(['/api/skills'])
+  if (route === '/api/skills') invalidate(['/api/catalog'])
+  if (['/api/metrics', '/api/plan', '/api/programme', '/api/cardio'].includes(route)) invalidate(['/api/progress'])
+}
+
+const put = <T>(p: string, body: unknown) => req<T>(p, { method: 'PUT', body: JSON.stringify(body) }).then((v) => { invalidateForMutation(p); return v })
+const post = <T>(p: string, body?: unknown) => req<T>(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined }).then((v) => { invalidateForMutation(p); return v })
+const del = <T>(p: string) => req<T>(p, { method: 'DELETE' }).then((v) => { invalidateForMutation(p); return v })
 
 export const api = {
   // cross-user usage dashboard (every user's aggregated stats)
@@ -43,6 +111,8 @@ export const api = {
 
   // reference data + whole-state bootstrap + onboarding
   catalog: () => get<any>('/api/catalog'),
+  dashboard: () => get<any>('/api/dashboard'),
+  progress: () => get<any>('/api/progress'),
   bootstrap: () => getWithSkillHistorySync<any>('/api/bootstrap'),
   provision: () => post<{ ok: true }>('/api/bootstrap'),
   // Wipe all progress and restore fresh defaults (keeps the account/profile).

@@ -148,21 +148,42 @@ export default function ExerciseLibrary() {
     const exercise = exercises.find((item) => item.id === id)
     return exercise ? [exercise] : []
   }), [exercises, selectedIds])
-  const usageByExercise = useMemo(() => new Map(exercises.map((exercise) => {
-    const matching = sessionLogs.flatMap((log) => {
-      const logged = log.exercises.filter((item) => item.exerciseId === exercise.id || normalize(item.name) === normalize(exercise.name))
-      if (!logged.some((item) => !item.skipped && item.sets.some((set) => set.done))) return []
-      const sets = logged.flatMap((item) => item.sets).filter((set) => set.done)
-      return [{ date: log.date, sets }]
-    })
-    return [exercise.id, {
-      sessions: matching.length,
-      sets: matching.reduce((sum, session) => sum + session.sets.length, 0),
-      reps: matching.reduce((sum, session) => sum + session.sets.reduce((total, set) => total + (set.reps ?? 0), 0), 0),
-      hold: matching.reduce((sum, session) => sum + session.sets.reduce((total, set) => total + (set.holdSeconds ?? 0), 0), 0),
-      lastDate: matching.map((session) => session.date).sort().slice(-1)[0] ?? null,
-    }] as const
-  })), [exercises, sessionLogs])
+  const usageByExercise = useMemo(() => {
+    const byId = new Map(exercises.map((exercise) => [exercise.id, exercise.id]))
+    const byName = new Map<string, string[]>()
+    for (const exercise of exercises) {
+      const key = normalize(exercise.name)
+      const ids = byName.get(key) ?? []
+      ids.push(exercise.id)
+      byName.set(key, ids)
+    }
+    const totals = new Map(exercises.map((exercise) => [exercise.id, { sessions: 0, sets: 0, reps: 0, hold: 0, lastDate: null as string | null }]))
+    for (const log of sessionLogs) {
+      const perExercise = new Map<string, { valid: boolean; sets: WorkoutLog['exercises'][number]['sets'] }>()
+      for (const item of log.exercises) {
+        const ids = new Set<string>()
+        if (item.exerciseId && byId.has(item.exerciseId)) ids.add(item.exerciseId)
+        for (const id of byName.get(normalize(item.name)) ?? []) ids.add(id)
+        const doneSets = item.sets.filter((set) => set.done)
+        for (const id of ids) {
+          const current = perExercise.get(id) ?? { valid: false, sets: [] }
+          current.valid ||= !item.skipped && doneSets.length > 0
+          current.sets.push(...doneSets)
+          perExercise.set(id, current)
+        }
+      }
+      for (const [id, row] of perExercise) {
+        if (!row.valid) continue
+        const total = totals.get(id)!
+        total.sessions++
+        total.sets += row.sets.length
+        total.reps += row.sets.reduce((sum, set) => sum + (set.reps ?? 0), 0)
+        total.hold += row.sets.reduce((sum, set) => sum + (set.holdSeconds ?? 0), 0)
+        if (!total.lastDate || log.date > total.lastDate) total.lastDate = log.date
+      }
+    }
+    return totals
+  }, [exercises, sessionLogs])
   const sessionTitle = [muscle, difficulty, skill].filter(Boolean).join(' · ') || 'Selected exercises'
 
   const toggleSelected = (exerciseId: string) => {

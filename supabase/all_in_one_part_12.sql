@@ -565,6 +565,33 @@ update public.exercise_catalog exercise set
   );
 
 -- Rebuild previously synced workout history in small application batches.
+-- Normalize any gaps from earlier versions where a later completed rung did
+-- not also mark the easier preceding rungs complete.
+with completion_frontier as (
+  select user_id, skill_id, max(step_index) filter (where completed) as highest_completed
+  from public.user_skill_steps
+  group by user_id, skill_id
+)
+update public.user_skill_steps step
+set completed = true, completed_at = coalesce(step.completed_at, now())
+from completion_frontier frontier
+where step.user_id = frontier.user_id and step.skill_id = frontier.skill_id
+  and frontier.highest_completed is not null and step.step_index <= frontier.highest_completed
+  and not step.completed;
+
+with skill_progress as (
+  select user_id, skill_id, count(*)::integer as total,
+    count(*) filter (where completed)::integer as completed_count,
+    coalesce(min(step_index) filter (where not completed), count(*)::integer) as next_step
+  from public.user_skill_steps
+  group by user_id, skill_id
+)
+update public.user_skills skill set
+  cur_step = progress.next_step,
+  pct = case when progress.total = 0 then 0 else round(progress.completed_count * 100.0 / progress.total)::integer end
+from skill_progress progress
+where skill.user_id = progress.user_id and skill.skill_id = progress.skill_id;
+
 update public.workout_logs set skill_synced_at = null where skill_synced_at is not null;
 
 do $$

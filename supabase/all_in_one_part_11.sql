@@ -491,9 +491,18 @@ begin
     join qualified_exercises q on q.logged_exercise_id = step_match.logged_exercise_id
   ),
   step_sources as (
-    select distinct on (skill_id, step_index) skill_id, step_index, logged_exercise_id
-    from step_hits
-    order by skill_id, step_index, logged_exercise_id
+    -- A completed higher rung proves the lower rungs in the same ordered
+    -- ladder. Expand each qualifying hit to every preceding step, even if an
+    -- old or custom rung mapping failed to produce an individual rank match.
+    select distinct on (cumulative.skill_id, cumulative.step_index)
+      cumulative.skill_id, cumulative.step_index, cumulative.logged_exercise_id
+    from (
+      select distinct hit.skill_id, easier_step.step_index, hit.logged_exercise_id
+      from step_hits hit
+      join step_exercises easier_step on easier_step.skill_id = hit.skill_id
+        and easier_step.step_index <= hit.step_index
+    ) cumulative
+    order by cumulative.skill_id, cumulative.step_index, cumulative.logged_exercise_id
   ),
   step_state as (
     select step.user_id, step.skill_id, step.step_index, step.label,

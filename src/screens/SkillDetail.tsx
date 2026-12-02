@@ -119,14 +119,18 @@ export default function SkillDetail() {
     if (!skill) return []
     const planExercises = planDays.flatMap(flattenExercises)
     const harderEdges = progressionEdges(catalogExercises)
+    const catalogById = new Map(catalogExercises.map((exercise) => [exercise.id, exercise]))
+    const catalogByName = new Map(catalogExercises.map((exercise) => [exerciseKey(exercise.name), exercise]))
+    const planById = new Map(planExercises.map((exercise) => [exercise.id, exercise]))
+    const planByName = new Map(planExercises.map((exercise) => [exerciseKey(exercise.name), exercise]))
     return skill.steps.map((step, index) => {
       const stepExerciseId = skill.stepExerciseIds?.[index]
-      const stepExercise = catalogExercises.find((exercise) => exercise.id === stepExerciseId)
-        ?? catalogExercises.find((exercise) => exerciseKey(exercise.name) === exerciseKey(step))
+      const stepExercise = (stepExerciseId ? catalogById.get(stepExerciseId) : undefined)
+        ?? catalogByName.get(exerciseKey(step))
       const candidates = sessionLogs.flatMap((log) => log.exercises.flatMap((logged) => {
         if (logged.skipped || !logged.sets.some((set) => set.done)) return []
-        const performedExercise = catalogExercises.find((exercise) => exercise.id === logged.exerciseId)
-          ?? catalogExercises.find((exercise) => exerciseKey(exercise.name) === exerciseKey(logged.name))
+        const performedExercise = (logged.exerciseId ? catalogById.get(logged.exerciseId) : undefined)
+          ?? catalogByName.get(exerciseKey(logged.name))
         const path = stepExercise && performedExercise
           ? progressionPath(harderEdges, stepExercise.id, performedExercise.id)
           : null
@@ -144,7 +148,8 @@ export default function SkillDetail() {
       if (!latest) return null
 
       const { log, logged: logExercise, performedExercise, path, levelMatch } = latest
-      const planExercise = planExercises.find((item) => item.id === logExercise.exerciseId || exerciseKey(item.name) === exerciseKey(logExercise.name))
+      const planExercise = (logExercise.exerciseId ? planById.get(logExercise.exerciseId) : undefined)
+        ?? planByName.get(exerciseKey(logExercise.name))
       const catalogExercise = performedExercise
       const requiredSets = logExercise.targetSets ?? planExercise?.sets ?? catalogExercise?.default_sets ?? 1
       const metric = logExercise.metric ?? catalogExercise?.metric
@@ -164,7 +169,7 @@ export default function SkillDetail() {
         ? `${requiredSets} × ≥${requiredDose}${isHold ? ' sec' : ' reps'} per set`
         : 'target details unavailable'
       const remaining = requiredSets != null && requiredDose > 0 ? Math.max(0, requiredSets - qualifyingSets) : null
-      const pathNames = path?.map((exerciseId) => catalogExercises.find((exercise) => exercise.id === exerciseId)?.name ?? exerciseId) ?? []
+      const pathNames = path?.map((exerciseId) => catalogById.get(exerciseId)?.name ?? exerciseId) ?? []
       return {
         date: log.date, log, exerciseName: logExercise.name, actuals, pathNames, levelMatch,
         targetMet, targetLabel,
@@ -361,9 +366,15 @@ export default function SkillDetail() {
                   </div>
                 )}
                 {!editLadder && (() => {
-                  const attempt = rungAttempts[i]
-                  if (!attempt) return <p className="ml-10 mt-1 px-2 text-[11px] text-muted-soft">No logged exercise has matched this rung’s skill-specific progression path or rank yet. Supporting exercises still appear in Related exercise usage.</p>
-                  const progressText = attempt.targetMet
+                  const directAttempt = rungAttempts[i]
+                  const coveringIndex = completedSteps[i] && !directAttempt?.targetMet
+                    ? rungAttempts.findIndex((candidate, candidateIndex) => candidateIndex > i && candidate?.targetMet)
+                    : -1
+                  const attempt = coveringIndex >= 0 ? rungAttempts[coveringIndex] : directAttempt
+                  if (!attempt) return <p className="ml-10 mt-1 px-2 text-[11px] text-muted-soft">{completedSteps[i] ? 'This rung is complete. Its workout record is available in Training History.' : 'No logged exercise has matched this rung’s skill-specific progression path or rank yet. Supporting exercises still appear in Related exercise usage.'}</p>
+                  const progressText = coveringIndex >= 0
+                    ? 'This easier rung was completed automatically because the harder rung target was met.'
+                    : attempt.targetMet
                     ? completedSteps[i]
                       ? 'This performance met the rung target; the rung is complete.'
                       : 'This performance meets the rung target. Progress will update after session sync.'
@@ -373,6 +384,7 @@ export default function SkillDetail() {
                   return (
                     <div className="ml-10 mt-1 rounded-lg border border-line/70 bg-ink-800/45 px-2.5 py-2 text-[11px]">
                       <p className="text-muted"><span className="font-semibold text-white">Latest workout · {attempt.date}</span> · {attempt.exerciseName}{attempt.actuals ? ` · Did ${attempt.actuals}` : ''}</p>
+                      {coveringIndex >= 0 && <p className="mt-0.5 text-muted-soft">Covered by harder step: {skill.steps[coveringIndex]}.</p>}
                       {attempt.pathNames.length > 1 && <p className="mt-0.5 text-muted-soft">Matched by progression: {attempt.pathNames.join(' → ')}</p>}
                       {attempt.levelMatch && <p className="mt-0.5 text-muted-soft">Matched by skill level: this variation ranks at or above this ladder rung.</p>}
                       <p className={`mt-0.5 ${attempt.targetMet ? 'text-lime' : 'text-amber-200'}`}>

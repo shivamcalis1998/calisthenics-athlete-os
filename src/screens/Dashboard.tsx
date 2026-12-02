@@ -72,7 +72,7 @@ function adaptBootstrap(b: Record<string, any>): DashState {
     dayDone: (b.dayDone ?? {}) as Record<string, string[]>,
     plan: ((b.plan ?? []) as any[]).map((d) => ({
       key: d.key as WeekdayKey, label: d.label, title: d.title, focus: d.focus, isRest: d.isRest,
-      exercises: (d.sections ?? []).flatMap((s: any) => s.exercises ?? []),
+      exercises: d.exercises ?? (d.sections ?? []).flatMap((s: any) => s.exercises ?? []),
     })) as DayPlan[],
     metricEntries: (b.metricEntries ?? []) as MetricEntry[],
     skills: (b.skills ?? []) as Skill[],
@@ -105,22 +105,19 @@ export default function Dashboard() {
     let alive = true
     ;(async () => {
       try {
-        let b = await api.bootstrap()
-        if (!b?.profile && !(b?.plan?.length)) { await api.provision(); b = await api.bootstrap() }
+        let b = await api.dashboard()
+        if (!b?.profile && !(b?.plan?.length)) { await api.provision(); b = await api.dashboard() }
         const adapted = adaptBootstrap(b)
-        if (alive) { setState(adapted); cacheSet('dashboard', adapted) }
-      } catch { /* keep cached/empty state */ } finally { if (alive) setLoading(false) }
-      try {
-        const rc = await api.getRecovery()
-        if (alive) { const es = (rc.entries ?? []) as RecEntry[]; setRecEntries(es); cacheSet('dash-rec', es) }
-      } catch { /* ignore */ }
-      try {
-        const cardio = await api.getCardio()
         if (alive) {
-          const rs = (cardio.runs ?? []) as { date: string; distanceKm: number; durationMin: number }[]; setRunsState(rs); cacheSet('dash-runs', rs)
-          const sk = (cardio.skips ?? []) as { date: string; skips: number; durationMin: number }[]; setSkipsState(sk); cacheSet('dash-skips', sk)
+          setState(adapted); cacheSet('dashboard', adapted)
+          const recovery = (b.recoveryEntries ?? []) as RecEntry[]
+          const runs = (b.runs ?? []) as { date: string; distanceKm: number; durationMin: number }[]
+          const skips = (b.skips ?? []) as { date: string; skips: number; durationMin: number }[]
+          setRecEntries(recovery); cacheSet('dash-rec', recovery)
+          setRunsState(runs); cacheSet('dash-runs', runs)
+          setSkipsState(skips); cacheSet('dash-skips', skips)
         }
-      } catch { /* ignore */ }
+      } catch { /* keep cached/empty state */ } finally { if (alive) setLoading(false) }
     })()
     return () => { alive = false }
   }, [])

@@ -13,6 +13,17 @@ function optionalRows<T>(result: { data: T[] | null; error: unknown }): T[] {
   return result.error ? [] : (result.data ?? [])
 }
 
+function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
+
 export async function GET() {
   return withUser(async ({ supabase }) => {
     const [
@@ -61,7 +72,7 @@ export async function GET() {
     const steps = must(skillSteps) as { skill_id: string; step_index: number; label: string }[]
     const skillRows = must(skills) as { id: string }[]
     const categoryRows = optionalRows(exerciseCategories)
-    const categoryLinks = optionalRows(exerciseCategoryLinks)
+    const categoryLinks = optionalRows(exerciseCategoryLinks) as { exercise_id: string; category_id: string; sort_index: number }[]
     const relationshipRows = optionalRows(exerciseRelationships)
     const exerciseSkillRows = optionalRows(exerciseSkillLinks)
     const exerciseSkillProfileRows = optionalRows(exerciseSkillProfiles) as { exercise_id: string; skill_id: string; role: string; confidence: number; progression_level: number | null; rationale: string }[]
@@ -70,6 +81,17 @@ export async function GET() {
     const skillNameById = new Map((skillRows as { id: string; name?: string }[]).map((s) => [s.id, s.name ?? s.id]))
     ;(userSkillRows as { skill_id: string; name: string }[]).forEach((skill) => skillNameById.set(skill.skill_id, skill.name || skill.skill_id))
     const exerciseRows = must(exercises) as { id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null }[]
+    const categoryLinksByExercise = groupBy(categoryLinks, (link) => link.exercise_id)
+    const relationshipsByExercise = new Map<string, Array<{ id: string; relatedId: string; relationship_type: string; direction: 'incoming' | 'outgoing'; notes?: string | null }>>()
+    for (const link of relationshipRows as { id: string; source_exercise_id: string; target_exercise_id: string; relationship_type: string; notes?: string | null }[]) {
+      const add = (exerciseId: string, relatedId: string, direction: 'incoming' | 'outgoing') => {
+        const list = relationshipsByExercise.get(exerciseId) ?? []
+        list.push({ id: link.id, relatedId, relationship_type: link.relationship_type, direction, notes: link.notes })
+        relationshipsByExercise.set(exerciseId, list)
+      }
+      add(link.source_exercise_id, link.target_exercise_id, 'outgoing')
+      add(link.target_exercise_id, link.source_exercise_id, 'incoming')
+    }
     const categoryNameById = new Map((categoryRows as { id: string; name: string }[]).map((c) => [c.id, c.name]))
     const exerciseNameById = new Map(exerciseRows.map((e) => [e.id, e]))
     const skillsByExercise = new Map<string, Map<string, string>>()
@@ -118,24 +140,20 @@ export async function GET() {
       }
     }
     const enhancedExercises = exerciseRows.map((exercise) => {
-      const categories = (categoryLinks as { exercise_id: string; category_id: string; sort_index: number }[])
-        .filter((link) => link.exercise_id === exercise.id)
+      const categories = (categoryLinksByExercise.get(exercise.id) ?? [])
         .sort((a, b) => a.sort_index - b.sort_index)
         .map((link) => categoryNameById.get(link.category_id))
         .filter((name): name is string => Boolean(name))
-      const relatedExercises = (relationshipRows as { id: string; source_exercise_id: string; target_exercise_id: string; relationship_type: string; notes?: string | null }[])
+      const relatedExercises = (relationshipsByExercise.get(exercise.id) ?? [])
         .flatMap((link) => {
-          const isSource = link.source_exercise_id === exercise.id
-          const isTarget = link.target_exercise_id === exercise.id
-          if (!isSource && !isTarget) return []
-          const related = exerciseNameById.get(isSource ? link.target_exercise_id : link.source_exercise_id)
+          const related = exerciseNameById.get(link.relatedId)
           if (!related) return []
           return [{
             id: related.id,
             name: related.name,
             category: related.category ?? 'General',
             relationship_type: link.relationship_type,
-            direction: isSource ? 'outgoing' : 'incoming',
+            direction: link.direction,
             notes: link.notes ?? null,
           }]
         })
@@ -152,17 +170,19 @@ export async function GET() {
         })
       return { ...exercise, categories: categories.length ? categories : [exercise.category ?? 'General'], related_exercises: relatedExercises, related_skills: relatedSkills }
     })
+    const stepsBySkill = groupBy(steps, (step) => step.skill_id)
     const skillsWithSteps = skillRows.map((s) => ({
       ...s,
-      steps: steps.filter((st) => st.skill_id === s.id).map((st) => st.label),
+      steps: (stepsBySkill.get(s.id) ?? []).map((st) => st.label),
     }))
 
     // Attach each template day's exercises.
     const pdays = must(planDays) as { key: string }[]
     const pexs = must(planExercises) as { day_key: string }[]
+    const exercisesByDay = groupBy(pexs, (exercise) => exercise.day_key)
     const planTemplate = pdays.map((d) => ({
       ...d,
-      exercises: pexs.filter((e) => e.day_key === d.key),
+      exercises: exercisesByDay.get(d.key) ?? [],
     }))
 
     return json({

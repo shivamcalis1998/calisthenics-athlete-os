@@ -3895,6 +3895,8 @@ where c.sort between 1 and 19 group by c.id,c.name,c.sort order by c.sort;
 -- ============================================================================
 -- ============================================================================
 -- ============================================================================
+-- ============================================================================
+-- ============================================================================
 -- 26_intelligent_skill_sync.sql
 -- Link every catalog exercise to its skill relationships across every workout
 -- source. A mapped rung is completed only by meeting its set/reps/hold target;
@@ -4385,9 +4387,18 @@ begin
     join qualified_exercises q on q.logged_exercise_id = step_match.logged_exercise_id
   ),
   step_sources as (
-    select distinct on (skill_id, step_index) skill_id, step_index, logged_exercise_id
-    from step_hits
-    order by skill_id, step_index, logged_exercise_id
+    -- A completed higher rung proves the lower rungs in the same ordered
+    -- ladder. Expand each qualifying hit to every preceding step, even if an
+    -- old or custom rung mapping failed to produce an individual rank match.
+    select distinct on (cumulative.skill_id, cumulative.step_index)
+      cumulative.skill_id, cumulative.step_index, cumulative.logged_exercise_id
+    from (
+      select distinct hit.skill_id, easier_step.step_index, hit.logged_exercise_id
+      from step_hits hit
+      join step_exercises easier_step on easier_step.skill_id = hit.skill_id
+        and easier_step.step_index <= hit.step_index
+    ) cumulative
+    order by cumulative.skill_id, cumulative.step_index, cumulative.logged_exercise_id
   ),
   step_state as (
     select step.user_id, step.skill_id, step.step_index, step.label,
@@ -5102,6 +5113,33 @@ update public.exercise_catalog exercise set
   );
 
 -- Rebuild previously synced workout history in small application batches.
+-- Normalize any gaps from earlier versions where a later completed rung did
+-- not also mark the easier preceding rungs complete.
+with completion_frontier as (
+  select user_id, skill_id, max(step_index) filter (where completed) as highest_completed
+  from public.user_skill_steps
+  group by user_id, skill_id
+)
+update public.user_skill_steps step
+set completed = true, completed_at = coalesce(step.completed_at, now())
+from completion_frontier frontier
+where step.user_id = frontier.user_id and step.skill_id = frontier.skill_id
+  and frontier.highest_completed is not null and step.step_index <= frontier.highest_completed
+  and not step.completed;
+
+with skill_progress as (
+  select user_id, skill_id, count(*)::integer as total,
+    count(*) filter (where completed)::integer as completed_count,
+    coalesce(min(step_index) filter (where not completed), count(*)::integer) as next_step
+  from public.user_skill_steps
+  group by user_id, skill_id
+)
+update public.user_skills skill set
+  cur_step = progress.next_step,
+  pct = case when progress.total = 0 then 0 else round(progress.completed_count * 100.0 / progress.total)::integer end
+from skill_progress progress
+where skill.user_id = progress.user_id and skill.skill_id = progress.skill_id;
+
 update public.workout_logs set skill_synced_at = null where skill_synced_at is not null;
 
 do $$

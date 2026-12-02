@@ -72,20 +72,20 @@ export default function Progress() {
 
   const load = useCallback(async () => {
     try {
-      const [cat, boot, cardio] = await Promise.all([api.catalog(), api.bootstrap(), api.getCardio()])
-      // Catalog (built-in) metrics + the user's custom per-exercise metrics
-      // (boot.metrics = user_metric_defs) so auto-tracked exercises show here.
+      const data = await api.progress()
+      // Built-in metrics + the user's custom per-exercise metrics so
+      // auto-tracked exercises show here.
       // Hide the fixed per-distance run metrics — running is logged as km + min.
-      const catDefs = ((cat.metrics ?? []) as MDef[]).filter((d) => !HIDDEN_METRIC_IDS.includes(d.id))
+      const catDefs = ((data.metricDefs ?? []) as MDef[]).filter((d) => !HIDDEN_METRIC_IDS.includes(d.id))
       const seen = new Set(catDefs.map((d) => d.id))
-      const customDefs = ((boot.metrics ?? []) as MDef[]).filter((d) => !seen.has(d.id) && !HIDDEN_METRIC_IDS.includes(d.id))
+      const customDefs = ((data.customMetricDefs ?? []) as MDef[]).filter((d) => !seen.has(d.id) && !HIDDEN_METRIC_IDS.includes(d.id))
       const bundle: PCache = {
         defs: [...catDefs, ...customDefs],
-        entries: (boot.metricEntries ?? []) as MEntry[],
-        days: ((boot.plan ?? []) as any[]).map((d) => ({ key: d.key, isRest: d.isRest, sets: (d.sections ?? []).reduce((a: number, s: any) => a + (s.exercises ?? []).reduce((x: number, e: any) => x + (e.sets || 0), 0), 0) })),
-        week: (() => { const wk = (boot.programme ?? []).find((w: any) => w.week === (boot.currentWeek ?? 1)); return wk ? { completedDays: wk.completedDays ?? {} } : { completedDays: {} } })(),
-        runs: (cardio.runs ?? []) as RunRow[],
-        skips: (cardio.skips ?? []) as SkipRow[],
+        entries: (data.entries ?? []) as MEntry[],
+        days: (data.days ?? []) as PDay[],
+        week: data.week ?? { completedDays: {} },
+        runs: (data.runs ?? []) as RunRow[],
+        skips: (data.skips ?? []) as SkipRow[],
       }
       setDefs(bundle.defs); setEntries(bundle.entries); setDays(bundle.days); setWeek(bundle.week); setRuns(bundle.runs); setSkips(bundle.skips)
       cacheSet('progress', bundle)

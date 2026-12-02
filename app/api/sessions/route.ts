@@ -8,6 +8,17 @@ import { withUser, json, readJson, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
 
+function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
+
 function readTargetSetMetadata(notes: unknown): { targetSets?: number; notes?: string } {
   if (typeof notes !== 'string') return {}
   const marker = /\[\[target-sets:(\d+)\]\]/.exec(notes)
@@ -24,19 +35,21 @@ export async function GET() {
     ])
     const ex = must(exs) as any[]
     const st = must(sets) as any[]
+    const exercisesByLog = groupBy(ex, (row) => row.log_id)
+    const setsByExercise = groupBy(st, (row) => row.logged_exercise_id)
     return json({
       logs: (must(logs) as any[]).map((l) => ({
         id: l.id, date: l.date, startedAt: l.started_at, finishedAt: l.finished_at,
         dayKey: l.day_key, title: l.title, durationSeconds: l.duration_seconds, notes: l.notes ?? undefined,
         totalSets: l.total_sets, totalReps: l.total_reps, totalVolumeKg: Number(l.total_volume_kg), prs: l.prs ?? [],
-        exercises: ex.filter((e) => e.log_id === l.id).map((e) => {
+        exercises: (exercisesByLog.get(l.id) ?? []).map((e) => {
           const note = readTargetSetMetadata(e.notes)
           return {
             exerciseId: e.exercise_id, name: e.name, metric: e.metric,
             targetSets: e.target_sets ?? note.targetSets,
             targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
             notes: note.notes, skipped: e.skipped,
-            sets: st.filter((s) => s.logged_exercise_id === e.id).map((s) => ({
+            sets: (setsByExercise.get(e.id) ?? []).map((s) => ({
               reps: s.reps ?? undefined, weightKg: s.weight_kg ?? undefined,
               holdSeconds: s.hold_seconds ?? undefined, rpe: s.rpe ?? undefined, done: s.done,
             })),
@@ -65,37 +78,35 @@ export async function POST(req: Request) {
     if (error) throw new Error(error.message)
     const logId = ins.id
 
-    // Exercises + sets.
-    for (let i = 0; i < (log.exercises ?? []).length; i++) {
-      const e = log.exercises[i]
-      const exerciseRow: Record<string, unknown> = {
-        user_id: userId, log_id: logId, sort: i + 1, exercise_id: e.exerciseId ?? null,
-        name: e.name, metric: e.metric, target_reps: e.targetReps ?? null,
-        target_sets: e.targetSets ?? null, target_hold: e.targetHold ?? null, notes: e.notes ?? null, skipped: !!e.skipped,
-      }
-      let exerciseInsert = await supabase.from('logged_exercises').insert(exerciseRow).select('id').single()
-      // Keep completed workouts saveable while an existing database is waiting
-      // for migration 24; target set counts become available once it is applied.
-      if (exerciseInsert.error && /target_sets/i.test(exerciseInsert.error.message)) {
-        delete exerciseRow.target_sets
-        if (e.targetSets != null) {
-          const notes = typeof exerciseRow.notes === 'string' ? exerciseRow.notes : ''
-          exerciseRow.notes = `${notes} [[target-sets:${e.targetSets}]]`.trim()
-        }
-        exerciseInsert = await supabase.from('logged_exercises').insert(exerciseRow).select('id').single()
-      }
-      if (exerciseInsert.error) throw new Error(exerciseInsert.error.message)
-      const exIns = exerciseInsert.data
-
-      const setRows = (e.sets ?? []).map((s: any, j: number) => ({
-        user_id: userId, logged_exercise_id: exIns.id, set_index: j,
-        reps: s.reps ?? null, weight_kg: s.weightKg ?? null, hold_seconds: s.holdSeconds ?? null,
-        rpe: s.rpe ?? null, done: !!s.done,
-      }))
-      if (setRows.length) {
-        const { error: e2 } = await supabase.from('logged_sets').insert(setRows)
-        if (e2) throw new Error(e2.message)
-      }
+    // Insert exercises and sets in two batches instead of one request per
+    // exercise. Keep the compatibility path for databases without migration 24.
+    const exercises = (log.exercises ?? []) as any[]
+    const exerciseRows = exercises.map((e, i) => ({
+      user_id: userId, log_id: logId, sort: i + 1, exercise_id: e.exerciseId ?? null,
+      name: e.name, metric: e.metric, target_reps: e.targetReps ?? null,
+      target_sets: e.targetSets ?? null, target_hold: e.targetHold ?? null, notes: e.notes ?? null, skipped: !!e.skipped,
+    }))
+    let insertedExercises = exerciseRows.length
+      ? await supabase.from('logged_exercises').insert(exerciseRows).select('id,sort')
+      : { data: [], error: null }
+    if (insertedExercises.error && /target_sets/i.test(insertedExercises.error.message)) {
+      const compatibleRows = exerciseRows.map((row, i) => {
+        const { target_sets, ...rest } = row
+        const originalNotes = typeof rest.notes === 'string' ? rest.notes : ''
+        return { ...rest, notes: target_sets == null ? rest.notes : `${originalNotes} [[target-sets:${target_sets}]]`.trim(), sort: i + 1 }
+      })
+      insertedExercises = await supabase.from('logged_exercises').insert(compatibleRows).select('id,sort')
+    }
+    if (insertedExercises.error) throw new Error(insertedExercises.error.message)
+    const exerciseIdBySort = new Map((insertedExercises.data ?? []).map((row) => [row.sort, row.id]))
+    const setRows = exercises.flatMap((e, i) => (e.sets ?? []).map((s: any, j: number) => ({
+      user_id: userId, logged_exercise_id: exerciseIdBySort.get(i + 1), set_index: j,
+      reps: s.reps ?? null, weight_kg: s.weightKg ?? null, hold_seconds: s.holdSeconds ?? null,
+      rpe: s.rpe ?? null, done: !!s.done,
+    })))
+    if (setRows.length) {
+      const { error: setsError } = await supabase.from('logged_sets').insert(setRows)
+      if (setsError) throw new Error(setsError.message)
     }
     const { data: skillSync, error: skillSyncError } = await supabase.rpc('sync_workout_skill_progress', {
       target_user: userId,

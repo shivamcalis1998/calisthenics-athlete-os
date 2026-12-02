@@ -19,6 +19,16 @@ function readTargetSetMetadata(notes: unknown): { targetSets?: number; notes?: s
 
 type Row = Record<string, any>
 
+function groupBy(rows: Row[], key: string) {
+  const groups = new Map<unknown, Row[]>()
+  for (const row of rows) {
+    const group = groups.get(row[key])
+    if (group) group.push(row)
+    else groups.set(row[key], [row])
+  }
+  return groups
+}
+
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
     const skillSync = await syncPendingSkillHistory(supabase, userId)
@@ -76,9 +86,10 @@ export async function GET() {
 
     // ---- plan ----
     const pexs = must(planExercises) as Row[]
+    const planExercisesByDay = groupBy(pexs, 'day_key')
     const plan = (must(planDays) as Row[]).map((d) => ({
       key: d.key, label: d.label, title: d.title, focus: d.focus, isRest: d.is_rest,
-      exercises: pexs.filter((e) => e.day_key === d.key).map(mapPlanExercise),
+      exercises: (planExercisesByDay.get(d.key) ?? []).map(mapPlanExercise),
     }))
 
     // ---- dayDone ----
@@ -88,19 +99,21 @@ export async function GET() {
     // ---- workout logs ----
     const lex = must(loggedEx) as Row[]
     const lsets = must(loggedSets) as Row[]
+    const exercisesByLog = groupBy(lex, 'log_id')
+    const setsByExercise = groupBy(lsets, 'logged_exercise_id')
     const workoutLogs = (must(logs) as Row[]).map((l) => ({
       id: l.id, date: l.date, startedAt: l.started_at, finishedAt: l.finished_at,
       dayKey: l.day_key, title: l.title, durationSeconds: l.duration_seconds,
       totalSets: l.total_sets, totalReps: l.total_reps, totalVolumeKg: Number(l.total_volume_kg),
       prs: l.prs ?? [], notes: l.notes ?? undefined,
-      exercises: lex.filter((e) => e.log_id === l.id).map((e) => {
+      exercises: (exercisesByLog.get(l.id) ?? []).map((e) => {
         const note = readTargetSetMetadata(e.notes)
         return {
           exerciseId: e.exercise_id, name: e.name, metric: e.metric,
           targetSets: e.target_sets ?? note.targetSets,
           targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
           notes: note.notes, skipped: e.skipped,
-          sets: lsets.filter((st) => st.logged_exercise_id === e.id).map(mapSet),
+          sets: (setsByExercise.get(e.id) ?? []).map(mapSet),
         }
       }),
     }))
@@ -109,6 +122,7 @@ export async function GET() {
     const asRow = must(activeSess) as Row | null
     const aex = must(activeEx) as Row[]
     const asets = must(activeSets) as Row[]
+    const activeSetsByExercise = groupBy(asets, 'active_session_exercise_id')
     const activeSession = asRow
       ? {
           id: asRow.id, dayKey: asRow.day_key, title: asRow.title,
@@ -117,7 +131,7 @@ export async function GET() {
             exerciseId: e.exercise_id, name: e.name, metric: e.metric,
             targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
             notes: e.notes ?? undefined, skipped: e.skipped,
-            sets: asets.filter((st) => st.active_session_exercise_id === e.id).map(mapSet),
+            sets: (activeSetsByExercise.get(e.id) ?? []).map(mapSet),
           })),
         }
       : null
@@ -125,13 +139,15 @@ export async function GET() {
     // ---- skills ----
     const steps = must(skillSteps) as Row[]
     const hist = must(skillHist) as Row[]
+    const stepsBySkill = groupBy(steps, 'skill_id')
+    const historyBySkill = groupBy(hist, 'skill_id')
     const skillsOut = (must(skills) as Row[]).map((sk) => ({
       id: sk.skill_id, name: sk.name, vis: sk.vis, pct: sk.pct, cur: sk.cur_step,
       pr: sk.pr, note: sk.note,
-      steps: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => x.label),
-      stepExerciseIds: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => x.exercise_id ?? null),
-      completedSteps: steps.filter((x) => x.skill_id === sk.skill_id).map((x) => !!x.completed),
-      hist: hist.filter((x) => x.skill_id === sk.skill_id).map((x) => ({
+      steps: (stepsBySkill.get(sk.skill_id) ?? []).map((x) => x.label),
+      stepExerciseIds: (stepsBySkill.get(sk.skill_id) ?? []).map((x) => x.exercise_id ?? null),
+      completedSteps: (stepsBySkill.get(sk.skill_id) ?? []).map((x) => !!x.completed),
+      hist: (historyBySkill.get(sk.skill_id) ?? []).map((x) => ({
         d: x.date, t: x.text, sourceSessionId: x.source_session_id ?? undefined,
         sourceExerciseId: x.source_exercise_id ?? undefined,
       })),
@@ -184,10 +200,11 @@ export async function GET() {
 
     // ---- programme ----
     const pdays = must(progDays) as Row[]
+    const programmeDaysByWeek = groupBy(pdays, 'week')
     const programme = (must(progProgress) as Row[]).map((w) => {
       const completedDays: Record<string, boolean> = {}
       const missedDays: Record<string, boolean> = {}
-      for (const d of pdays.filter((x) => x.week === w.week)) {
+      for (const d of programmeDaysByWeek.get(w.week) ?? []) {
         if (d.status === 'completed') completedDays[d.day_key] = true
         else missedDays[d.day_key] = true
       }

@@ -7,6 +7,17 @@ import { syncPendingSkillHistory } from '@/lib/api/skill-sync'
 
 export const dynamic = 'force-dynamic'
 
+function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
+
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
     const sync = await syncPendingSkillHistory(supabase, userId)
@@ -17,15 +28,17 @@ export async function GET() {
     ])
     const st = must(steps) as any[]
     const h = must(hist) as any[]
+    const stepsBySkill = groupBy(st, (row) => row.skill_id)
+    const historyBySkill = groupBy(h, (row) => row.skill_id)
     return json({
       skillSyncPending: sync.pending,
       skillSyncWarning: sync.warning,
       skills: (must(skills) as any[]).map((s) => ({
         id: s.skill_id, name: s.name, vis: s.vis, pct: s.pct, cur: s.cur_step, pr: s.pr, note: s.note,
-        steps: st.filter((x) => x.skill_id === s.skill_id).map((x) => x.label),
-        stepExerciseIds: st.filter((x) => x.skill_id === s.skill_id).map((x) => x.exercise_id ?? null),
-        completedSteps: st.filter((x) => x.skill_id === s.skill_id).map((x) => !!x.completed),
-        hist: h.filter((x) => x.skill_id === s.skill_id).map((x) => ({
+        steps: (stepsBySkill.get(s.skill_id) ?? []).map((x) => x.label),
+        stepExerciseIds: (stepsBySkill.get(s.skill_id) ?? []).map((x) => x.exercise_id ?? null),
+        completedSteps: (stepsBySkill.get(s.skill_id) ?? []).map((x) => !!x.completed),
+        hist: (historyBySkill.get(s.skill_id) ?? []).map((x) => ({
           d: x.date, t: x.text, sourceSessionId: x.source_session_id ?? undefined,
           sourceExerciseId: x.source_exercise_id ?? undefined,
         })),
@@ -47,6 +60,7 @@ export async function PUT(req: Request) {
     const existingSkills = must(existingSkillsResult) as any[]
     const existingSteps = must(existingStepsResult) as any[]
     const existingHistory = must(existingHistoryResult) as any[]
+    const existingStepByKey = new Map(existingSteps.map((row) => [`${row.skill_id}|${row.step_index}`, row]))
     const retainedIds = new Set(skills.map((s) => s.id))
     const removedIds = existingSkills.map((s) => s.skill_id).filter((id) => !retainedIds.has(id))
     if (removedIds.length) {
@@ -56,12 +70,17 @@ export async function PUT(req: Request) {
 
     const completedBySkill = new Map<string, boolean[]>()
     for (const skill of skills) {
-      completedBySkill.set(skill.id, (skill.steps ?? []).map((_: unknown, index: number) => {
-        const prior = existingSteps.find((row) => row.skill_id === skill.id && row.step_index === index)
+      const completed = (skill.steps ?? []).map((_: unknown, index: number) => {
+        const prior = existingStepByKey.get(`${skill.id}|${index}`)
         return Array.isArray(skill.completedSteps)
           ? !!skill.completedSteps[index]
           : prior?.completed ?? index < (skill.cur ?? 0)
-      }))
+      })
+      // Ladders are ordered from easier to harder; any completed rung proves
+      // every rung before it, including state submitted by older clients.
+      const highestCompleted = completed.lastIndexOf(true)
+      for (let index = 0; index <= highestCompleted; index++) completed[index] = true
+      completedBySkill.set(skill.id, completed)
     }
     const skillRows = skills.map((s) => {
       const completed = completedBySkill.get(s.id) ?? []
@@ -83,7 +102,7 @@ export async function PUT(req: Request) {
       ;(s.steps ?? []).forEach((label: string, i: number) => {
         const key = `${s.id}|${i}`
         desiredStepKeys.add(key)
-        const prior = existingSteps.find((row) => row.skill_id === s.id && row.step_index === i)
+        const prior = existingStepByKey.get(`${s.id}|${i}`)
         const exerciseId = Array.isArray(s.stepExerciseIds) ? s.stepExerciseIds[i] ?? null : prior?.exercise_id ?? null
         const completed = completedBySkill.get(s.id)?.[i] ?? false
         stepRows.push({

@@ -7,6 +7,17 @@ import { withUser, json, readJson, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
 
+function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
+
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
     const [progress, days, settings] = await Promise.all([
@@ -15,12 +26,13 @@ export async function GET() {
       supabase.from('user_settings').select('current_week').eq('user_id', userId).maybeSingle(),
     ])
     const d = must(days) as any[]
+    const daysByWeek = groupBy(d, (row) => String(row.week))
     return json({
       currentWeek: (must(settings) as any)?.current_week ?? 1,
       programme: (must(progress) as any[]).map((w) => {
         const completedDays: Record<string, boolean> = {}
         const missedDays: Record<string, boolean> = {}
-        for (const x of d.filter((r) => r.week === w.week)) {
+        for (const x of daysByWeek.get(String(w.week)) ?? []) {
           if (x.status === 'completed') completedDays[x.day_key] = true
           else missedDays[x.day_key] = true
         }
