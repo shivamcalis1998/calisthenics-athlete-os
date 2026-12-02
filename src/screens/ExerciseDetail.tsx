@@ -208,11 +208,17 @@ export default function ExerciseDetail() {
           <Card className="p-4 sm:p-5">
             <CardHeader title="Related skills" subtitle="Exercises connected to your existing Skills Lab." icon="Sparkles" />
             {exercise.related_skills?.length ? (
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3 space-y-2">
                 {exercise.related_skills.map((related) => (
-                  <Link key={related.id} href={skillHref(related.id)} className="inline-flex items-center gap-1.5 rounded-full border border-lime/25 bg-lime/10 px-3 py-1.5 text-xs font-semibold text-lime hover:bg-lime/15">
-                    {related.name}<Icons.ArrowRight size={12} />
-                  </Link>
+                  <div key={related.id} className="rounded-xl border border-line bg-ink-800/40 p-3">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Link href={skillHref(related.id)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime hover:underline">
+                      {related.name}<Icons.ArrowRight size={12} />
+                    </Link>
+                    <span className="text-[10px] capitalize text-muted-soft">{related.relationship_type.replace(/_/g, ' ')}</span>
+                    </div>
+                    {related.rationale && <p className="mt-1 text-[11px] text-muted">{related.rationale}</p>}
+                  </div>
                 ))}
               </div>
             ) : <p className="mt-3 text-sm text-muted">No skill relationship is recorded for this exercise yet.</p>}

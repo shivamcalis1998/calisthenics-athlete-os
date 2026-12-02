@@ -1,8 +1,12 @@
 -- ==========================================================================
--- all_in_one.sql - AUTO-GENERATED from schema/00-23 and seed/01-08.
+-- all_in_one.sql - AUTO-GENERATED from schema/00-26 and seed/01-09.
 -- Paste this whole file into the Supabase dashboard SQL editor and Run.
+-- If the editor's upstream timeout fires, run all_in_one_part_1.sql through
+-- all_in_one_part_12.sql in order, each as a separate request.
 -- Re-running is safe (idempotent). Edit sources, then regenerate this file.
 -- ==========================================================================
+
+-- Phase 1/12: base catalog schemas 00-03.
 
 -- ===== schema/00_extensions.sql =====
 -- ============================================================================
@@ -1698,6 +1702,333 @@ create trigger exercise_progression_cycle_guard
   for each row execute function public.prevent_exercise_progression_cycle();
 
 
+-- ===== schema/24_session_target_sets.sql =====
+-- Preserve the exercise set count prescribed by the plan at session time.
+-- Existing session rows remain readable and have no assumed target count.
+alter table public.logged_exercises
+  add column if not exists target_sets integer;
+
+
+-- ===== schema/25_usage_session_history.sql =====
+-- ============================================================================
+-- 25_usage_session_history.sql — include every session in user usage history
+-- A SECURITY DEFINER function that bypasses RLS to return one summary row per
+-- user (workouts, training days, push/pull/legs reps, cardio, skills, PRs,
+-- recovery). The app currently has NO admin/user role split — every signed-in
+-- user is effectively an admin — so this is callable by any authenticated user.
+-- (To restrict it later: uncomment the all-list guard below and grant per role.)
+-- Depends on: 00_extensions.sql, 01 (auth), 08 (sessions), 09 (skills),
+--             10 (metrics), 12 (cardio), 13 (recovery), 14 (programme)
+-- ============================================================================
+
+create or replace function public.admin_user_usage()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  result jsonb;
+  -- caller_email text := coalesce(auth.jwt() ->> 'email', '');
+  -- admin_emails text[] := array['shivam.s@trutech.org'];
+begin
+  -- No role split yet: any authenticated user may read usage for everyone.
+  -- To lock this down later, uncomment:
+  -- if not (caller_email = any(admin_emails)) then
+  --   raise exception 'Not authorized (admin only).' using errcode = '42501';
+  -- end if;
+
+  with
+  -- completed workout logs: counts, totals + distinct training dates
+  wl as (
+    select user_id,
+           count(*)                            as cnt,
+           coalesce(sum(total_sets), 0)        as sets,
+           coalesce(sum(total_reps), 0)        as reps,
+           coalesce(sum(total_volume_kg), 0)   as volume,
+           coalesce(sum(duration_seconds), 0)  as dur,
+           max(date)                           as last_date,
+           array_agg(distinct date order by date) as dates
+    from workout_logs group by user_id
+  ),
+  -- per-exercise completion ticks (the "day completed" count)
+  dc as (
+    select user_id, count(*) as days, array_agg(date order by date) as dates
+    from (
+      select user_id, date from day_completions
+      union
+      select user_id, date from workout_logs
+    ) activity_dates
+    group by user_id
+  ),
+  -- categorized reps/holds from logged sets (push / pull / legs)
+  er as (
+    select e.user_id,
+      coalesce(sum(case when e.name ~* '(push|dip|press|hspu)'                      then coalesce(s.reps, 0) else 0 end), 0) as push_reps,
+      coalesce(sum(case when e.name ~* '(pull|row|muscle|chin|lat)'                 then coalesce(s.reps, 0) else 0 end), 0) as pull_reps,
+      coalesce(sum(case when e.name ~* '(squat|lunge|pistol|calf|glute|bridge|leg)' then coalesce(s.reps, 0) else 0 end), 0) as leg_reps,
+      coalesce(sum(coalesce(s.reps, 0)), 0)         as all_reps,
+      coalesce(sum(coalesce(s.hold_seconds, 0)), 0) as hold_sec
+    from logged_exercises e
+    left join logged_sets s
+      on s.user_id = e.user_id and s.logged_exercise_id = e.id
+    group by e.user_id
+  ),
+  run_agg as (
+    select user_id, count(*) as cnt,
+           coalesce(sum(distance_km), 0)  as km,
+           coalesce(sum(duration_min), 0) as mins
+    from runs group by user_id
+  ),
+  skip_agg as (
+    select user_id, count(*) as cnt,
+           coalesce(sum(skips), 0)        as total,
+           coalesce(sum(duration_min), 0) as mins
+    from skips group by user_id
+  ),
+  sk as (
+    select user_id,
+           count(*)                       as cnt,
+           coalesce(round(avg(pct)), 0)   as avg_pct,
+           coalesce(max(pct), 0)          as max_pct,
+           count(*) filter (where pct >= 90) as mastered,
+           jsonb_agg(jsonb_build_object('name', name, 'pct', pct, 'id', skill_id)
+                     order by pct desc)   as list
+    from user_skills group by user_id
+  ),
+  pr as (
+    select user_id, jsonb_object_agg(metric_id, mx) as prs
+    from (
+      select user_id, metric_id, max(value) as mx
+      from metric_entries group by user_id, metric_id
+    ) t
+    group by user_id
+  ),
+  rec as (
+    select user_id, count(*) as cnt,
+           coalesce(round(avg(readiness)::numeric, 1), 0) as avg_read,
+           max(date) as last_date
+    from recovery_entries group by user_id
+  ),
+  rec_latest as (
+    select distinct on (user_id) user_id, readiness, sleep_min, date
+    from recovery_entries order by user_id, date desc
+  ),
+  prog as (
+    select user_id, count(*) filter (where status = 'completed') as completed
+    from user_programme_days group by user_id
+  )
+  select coalesce(jsonb_agg(q.obj order by q.last_active desc nulls last), '[]'::jsonb)
+  into result
+  from (
+    select
+      greatest(wl.last_date::timestamptz, rec.last_date::timestamptz, p.created_at) as last_active,
+      jsonb_build_object(
+        'id',            p.id,
+        'email',         p.email,
+        'name',          coalesce(ap.name, p.full_name, split_part(coalesce(p.email, 'athlete'), '@', 1)),
+        'avatar',        p.avatar_url,
+        'onboarded',     p.onboarded,
+        'joined',        p.created_at,
+        'lastActive',    greatest(wl.last_date::timestamptz, rec.last_date::timestamptz, p.created_at),
+        'currentWeek',   coalesce(us.current_week, 1),
+        'startDate',     ap.start_date,
+        'weightKg',      ap.weight_kg,
+        'trainingDaysPerWeek', ap.training_days_per_week,
+        'trainingDays',  coalesce(dc.days, coalesce(array_length(wl.dates, 1), 0)),
+        'trainingDates', to_jsonb(coalesce(dc.dates, wl.dates, array[]::date[])),
+        'workouts', jsonb_build_object(
+          'count',            coalesce(wl.cnt, 0),
+          'totalSets',        coalesce(wl.sets, 0),
+          'totalReps',        coalesce(wl.reps, 0),
+          'totalVolumeKg',    coalesce(wl.volume, 0),
+          'totalDurationSec', coalesce(wl.dur, 0)
+        ),
+        'push',        coalesce(er.push_reps, 0),
+        'pull',        coalesce(er.pull_reps, 0),
+        'legs',        coalesce(er.leg_reps, 0),
+        'holdSeconds', coalesce(er.hold_sec, 0),
+        'cardio', jsonb_build_object(
+          'runs',         coalesce(run_agg.cnt, 0),
+          'runKm',        coalesce(run_agg.km, 0),
+          'runMin',       coalesce(run_agg.mins, 0),
+          'skipSessions', coalesce(skip_agg.cnt, 0),
+          'skipCount',    coalesce(skip_agg.total, 0),
+          'skipMin',      coalesce(skip_agg.mins, 0)
+        ),
+        'skills', jsonb_build_object(
+          'count',    coalesce(sk.cnt, 0),
+          'avgPct',   coalesce(sk.avg_pct, 0),
+          'maxPct',   coalesce(sk.max_pct, 0),
+          'mastered', coalesce(sk.mastered, 0),
+          'list',     coalesce(sk.list, '[]'::jsonb)
+        ),
+        'prs',                   coalesce(pr.prs, '{}'::jsonb),
+        'programmeDaysCompleted', coalesce(prog.completed, 0),
+        'recovery', jsonb_build_object(
+          'entries',         coalesce(rec.cnt, 0),
+          'avgReadiness',    coalesce(rec.avg_read, 0),
+          'latestReadiness', coalesce(rl.readiness, 0),
+          'latestSleepMin',  coalesce(rl.sleep_min, 0)
+        )
+      ) as obj
+    from profiles p
+    left join user_settings  us       on us.user_id       = p.id
+    left join athlete_profile ap      on ap.user_id       = p.id
+    left join wl                      on wl.user_id       = p.id
+    left join dc                      on dc.user_id       = p.id
+    left join er                      on er.user_id       = p.id
+    left join run_agg                 on run_agg.user_id  = p.id
+    left join skip_agg                on skip_agg.user_id = p.id
+    left join sk                      on sk.user_id       = p.id
+    left join pr                      on pr.user_id       = p.id
+    left join rec                     on rec.user_id      = p.id
+    left join rec_latest rl           on rl.user_id       = p.id
+    left join prog                    on prog.user_id     = p.id
+  ) q;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.admin_user_usage() from public, anon;
+grant execute on function public.admin_user_usage() to authenticated;
+
+-- ============================================================================
+-- admin_user_day_detail(target) — per-day / per-exercise completion for ONE
+-- user. For every plan day (day-01…) it returns the day's exercises and, for
+-- each, whether that user has ever completed it (via day_completions ticks),
+-- how many times, and the last date — plus how many of the day's exercises are
+-- done vs missed, and how many logged sessions that day has. Loaded on demand
+-- when a user is opened in the Usage dashboard. Same open access as above.
+-- ============================================================================
+create or replace function public.admin_user_day_detail(target uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  result jsonb;
+begin
+  with ex as (
+    select
+      ue.day_key,
+      ue.id,
+      ue.name,
+      ue.sort,
+      coalesce(sec.name, '') as section,
+      (select count(distinct dc.date) from day_completions dc
+         where dc.user_id = ue.user_id and dc.exercise_id = ue.id) as completions,
+      (select max(dc.date) from day_completions dc
+         where dc.user_id = ue.user_id and dc.exercise_id = ue.id) as last_date
+    from user_plan_exercises ue
+    left join user_plan_sections sec
+      on sec.user_id = ue.user_id and sec.id = ue.section_id
+    where ue.user_id = target
+  ),
+  per_day_ex as (
+    select day_key,
+      jsonb_agg(jsonb_build_object(
+        'id', id, 'name', name, 'section', section,
+        'done', completions > 0, 'completions', completions, 'lastDate', last_date
+      ) order by sort) as exercises,
+      count(*)                               as total,
+      count(*) filter (where completions > 0) as done_count,
+      max(last_date)                          as last_date
+    from ex group by day_key
+  ),
+  workout_exercises as (
+    select le.log_id,
+      jsonb_agg(jsonb_build_object(
+        'exerciseId', le.exercise_id,
+        'name', le.name,
+        'metric', le.metric,
+        'targetSets', coalesce(
+          nullif(to_jsonb(le) ->> 'target_sets', '')::int,
+          nullif(substring(le.notes from '\[\[target-sets:([0-9]+)\]\]'), '')::int,
+          (select ue.sets from user_plan_exercises ue
+           where ue.user_id = target and (ue.id = le.exercise_id or lower(trim(ue.name)) = lower(trim(le.name)))
+           order by case when ue.id = le.exercise_id then 0 else 1 end limit 1)
+        ),
+        'targetReps', le.target_reps,
+        'targetHold', le.target_hold,
+        'skipped', le.skipped,
+        'sets', coalesce(set_rows.items, '[]'::jsonb)
+      ) order by le.sort) as exercises
+    from logged_exercises le
+    left join lateral (
+      select jsonb_agg(jsonb_build_object(
+        'reps', ls.reps,
+        'holdSeconds', ls.hold_seconds,
+        'weightKg', ls.weight_kg,
+        'rpe', ls.rpe,
+        'done', ls.done
+      ) order by ls.set_index) as items
+      from logged_sets ls
+      where ls.user_id = le.user_id and ls.logged_exercise_id = le.id
+    ) set_rows on true
+    where le.user_id = target
+    group by le.log_id
+  ),
+  sess as (
+    select wl.day_key, count(*) as cnt, max(wl.date) as last_date,
+      jsonb_agg(jsonb_build_object(
+        'id', wl.id,
+        'date', wl.date,
+        'startedAt', wl.started_at,
+        'finishedAt', wl.finished_at,
+        'title', wl.title,
+        'durationSeconds', wl.duration_seconds,
+        'totalSets', wl.total_sets,
+        'totalReps', wl.total_reps,
+        'totalVolumeKg', wl.total_volume_kg,
+        'exercises', coalesce(we.exercises, '[]'::jsonb)
+      ) order by wl.started_at desc) as workouts
+    from workout_logs wl
+    left join workout_exercises we on we.log_id = wl.id
+    where wl.user_id = target
+    group by wl.day_key
+  ),
+  day_rows as (
+    select d.key, d.label, d.title, d.focus, d.is_rest, d.sort
+    from user_plan_days d
+    where d.user_id = target
+    union all
+    select distinct wl.day_key, 'Other', 'Additional training', '', false, 9999
+    from workout_logs wl
+    where wl.user_id = target
+      and not exists (
+        select 1 from user_plan_days d where d.user_id = target and d.key = wl.day_key
+      )
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'key',       d.key,
+    'label',     d.label,
+    'title',     d.title,
+    'focus',     d.focus,
+    'isRest',    d.is_rest,
+    'sort',      d.sort,
+    'total',     coalesce(pde.total, 0),
+    'doneCount', coalesce(pde.done_count, 0),
+    'lastDate',  greatest(pde.last_date, s.last_date),
+    'sessions',  coalesce(s.cnt, 0),
+    'exercises', coalesce(pde.exercises, '[]'::jsonb),
+    'workouts',  coalesce(s.workouts, '[]'::jsonb)
+  ) order by d.sort, d.key), '[]'::jsonb)
+  into result
+  from day_rows d
+  left join per_day_ex pde on pde.day_key = d.key
+  left join sess s         on s.day_key   = d.key;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.admin_user_day_detail(uuid) from public, anon;
+grant execute on function public.admin_user_day_detail(uuid) to authenticated;
+
+
 -- ===== schema/19_grants.sql =====
 -- ============================================================================
 -- 19_grants.sql — role privileges for the API (the `authenticated` role)
@@ -2106,19 +2437,27 @@ insert into public.plan_template_exercises
   ('pt-d09-04','day-09',4,'Ring support + dips','reps',3,'5-8',null,120,null,'ringdips'),
   ('pt-d09-05','day-09',5,'Pull-ups or rows','reps',3,'5-10',null,120,null,null),
   ('pt-d09-06','day-09',6,'L-sit (tuck to full)','hold',3,null,'10-20',90,null,'lsit'),
-  ('pt-d09-07','day-09',7,'Dragon flag negatives','reps',3,'3-5',null,90,null,'dragonflag');
+  ('pt-d09-07','day-09',7,'Dragon flag negatives','reps',3,'3-5',null,90,null,'dragonflag')
+on conflict (id) do update set
+  day_key = excluded.day_key, sort = excluded.sort, name = excluded.name,
+  metric = excluded.metric, sets = excluded.sets, reps = excluded.reps,
+  hold_seconds = excluded.hold_seconds, rest_seconds = excluded.rest_seconds,
+  notes = excluded.notes, skill_tag = excluded.skill_tag;
   -- Day 10 — Rest (no exercises)
 
 -- Derive a de-duplicated exercise library from the plan (stable hash ids).
-insert into public.exercise_catalog
+insert into public.exercise_catalog as catalog
   (id, name, metric, default_sets, default_reps, default_hold, rest_seconds, notes, skill_tag, sort)
-select distinct on (lower(name))
-  'exc-' || substr(md5(lower(name)), 1, 12),
-  name, metric, sets, reps, hold_seconds, rest_seconds, notes, skill_tag, sort
-from public.plan_template_exercises
-order by lower(name), sort
+select distinct on (lower(plan.name))
+  'exc-' || substr(md5(lower(plan.name)), 1, 12),
+  plan.name, plan.metric, plan.sets, plan.reps, plan.hold_seconds, plan.rest_seconds, plan.notes, plan.skill_tag, plan.sort
+from public.plan_template_exercises as plan
+where true
+order by lower(plan.name), plan.sort
 on conflict (id) do update set
-  name = excluded.name, metric = excluded.metric, skill_tag = excluded.skill_tag;
+  metric = excluded.metric, skill_tag = excluded.skill_tag
+where catalog.metric is distinct from excluded.metric
+   or catalog.skill_tag is distinct from excluded.skill_tag;
 
 
 -- ===== seed/07_plan_sections.sql =====
@@ -3484,7 +3823,7 @@ with pairs(source_name,target_name,relationship_type,notes) as (values
 ('Seated Leg Lift','Compression Pike Lift','progression','Increase active compression range.'),
 ('Compression Pike Lift','Straddle Compression','progression','Transfer compression strength to a straddle.'),
 ('Hollow Body Hold','Hollow Body Rock','progression','Add controlled movement without losing the hollow shape.'),
-('Tuck Dragon Flag','Negative Dragon Flag','progression','Lengthen the eccentric lever gradually.'),
+('Negative Dragon Flag','Tuck Dragon Flag','progression','Build the tucked dragon-flag movement after controlling the descent.'),
 ('Negative Dragon Flag','Full Dragon Flag','progression','Attempt full repetitions after controlled negatives.'),
 ('Assisted Squat','Bodyweight Squat','progression','Reduce assistance while keeping balance and depth.'),
 ('Bodyweight Squat','Deep Squat','progression','Build comfortable depth with control.'),
@@ -3546,10 +3885,21 @@ where c.sort between 1 and 19 group by c.id,c.name,c.sort order by c.sort;
 -- ============================================================================
 
 -- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
+-- ============================================================================
 -- 26_intelligent_skill_sync.sql
 -- Link every catalog exercise to its skill relationships across every workout
 -- source. A mapped rung is completed only by meeting its set/reps/hold target;
--- easier rungs can also complete through explicit progression relationships.
+-- easier rungs can also complete through directed graph links or ranked
+-- skill-specific progression levels.
 -- ============================================================================
 
 alter table public.user_skill_steps
@@ -3560,6 +3910,28 @@ alter table public.user_skill_steps
 alter table public.skill_history
   add column if not exists source_session_id text,
   add column if not exists source_exercise_id text;
+
+-- Track historical sessions that still need reconciliation. The backfill is
+-- processed in small app requests instead of one long migration.
+alter table public.workout_logs
+  add column if not exists skill_synced_at timestamptz;
+
+create table if not exists public.exercise_skill_profiles (
+  exercise_id text not null references public.exercise_catalog(id) on delete cascade,
+  skill_id text not null references public.skill_catalog(id) on delete cascade,
+  role text not null check (role in ('progression','supporting','prerequisite','alternative')),
+  confidence numeric(4,3) not null check (confidence >= 0 and confidence <= 1),
+  progression_level numeric(5,2),
+  rationale text not null,
+  primary key (exercise_id, skill_id)
+);
+alter table public.exercise_skill_profiles
+  add column if not exists progression_level numeric(5,2);
+alter table public.exercise_skill_profiles enable row level security;
+drop policy if exists "exercise skill profiles read" on public.exercise_skill_profiles;
+create policy "exercise skill profiles read" on public.exercise_skill_profiles
+  for select to authenticated using (true);
+grant select on public.exercise_skill_profiles to authenticated;
 
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'user_skill_steps_exercise_fk') then
@@ -3590,6 +3962,9 @@ where skill.user_id = step.user_id and skill.skill_id = step.skill_id
 create unique index if not exists skill_history_session_exercise_uq
   on public.skill_history(user_id, skill_id, source_session_id, source_exercise_id)
   where source_session_id is not null and source_exercise_id is not null;
+create index if not exists workout_logs_skill_sync_pending_idx
+  on public.workout_logs(user_id, date, started_at, id)
+  where skill_synced_at is null;
 
 create table if not exists public.skill_step_exercise_aliases (
   skill_id text not null,
@@ -3757,7 +4132,29 @@ begin
   update public.user_skill_steps step
   set exercise_id = new.id
   where step.exercise_id is null
-    and public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label) = new.id;
+    and (
+      public.exercise_name_key(step.label) = public.exercise_name_key(new.name)
+      or public.exercise_name_tokens(step.label) = public.exercise_name_tokens(new.name)
+      or (
+        public.exercise_name_tokens(step.label) @> public.exercise_name_tokens(new.name)
+        and (
+          new.skill_tag = step.skill_id
+          or step.skill_id = any(coalesce(new.skill_tags, '{}'::text[]))
+          or exists (
+            select 1 from public.exercise_catalog_skills link
+            where link.exercise_id = new.id and link.skill_id = step.skill_id
+          )
+        )
+      )
+      or exists (
+        select 1 from public.skill_step_exercise_aliases alias
+        where alias.skill_id = step.skill_id and alias.step_index = step.step_index
+          and (
+            public.exercise_name_key(alias.exercise_name) = public.exercise_name_key(new.name)
+            or public.exercise_name_tokens(alias.exercise_name) @> public.exercise_name_tokens(new.name)
+          )
+      )
+    );
   return new;
 end;
 $$;
@@ -3806,6 +4203,11 @@ begin
   ) then
     raise exception 'workout session not found';
   end if;
+
+  -- Replace only the derived rows for this session so changed exercise links
+  -- cannot leave stale skill history behind during a reconciliation pass.
+  delete from public.skill_history
+  where user_id = target_user and source_session_id = target_log;
 
   with recursive
   session_exercises as (
@@ -3911,7 +4313,7 @@ begin
     select distinct se.id as logged_exercise_id, se.user_id, se.log_id, se.name, se.metric,
       link.skill_id, stats.logged_set_count, stats.done_set_count, stats.actuals,
       (qualified.logged_exercise_id is not null) as target_met,
-      se.catalog_id
+      se.catalog_id, se.required_sets, se.required_reps, se.required_hold
     from session_exercises se
     join related_skill_links link on link.logged_exercise_id = se.id
     join public.user_skills skill on skill.user_id = target_user and skill.skill_id = link.skill_id
@@ -3921,9 +4323,18 @@ begin
   ),
   step_exercises as (
     select step.user_id, step.skill_id, step.step_index, step.label,
-      coalesce(step.exercise_id, public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label)) as exercise_id,
+      resolved.exercise_id,
+      coalesce(step_profile.progression_level,
+        case when step.skill_id in ('planche','pseudoplanche','ninety','hspu','ringdips','muscleup','ringmuscleup',
+          'frontlever','backlever','onearm','handstand','humanflag','lsit','dragonflag','pistol')
+          then step.step_index::numeric end) as progression_level,
       public.exercise_name_key(step.label) as label_key
     from public.user_skill_steps step
+    left join lateral (
+      select coalesce(step.exercise_id, public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label)) as exercise_id
+    ) resolved on true
+    left join public.exercise_skill_profiles step_profile
+      on step_profile.exercise_id = resolved.exercise_id and step_profile.skill_id = step.skill_id
     where step.user_id = target_user
   ),
   harder_edges(easier_id, harder_id) as (
@@ -3935,29 +4346,43 @@ begin
     from public.exercise_relationships rel
     where rel.relationship_type in ('easier_variation','regression')
   ),
-  step_reach(skill_id, step_index, exercise_id, label_key) as (
-    select skill_id, step_index, exercise_id, label_key
-    from step_exercises where exercise_id is not null
+  step_reach(skill_id, step_index, exercise_id, progression_level, label_key) as (
+    select skill_id, step_index, exercise_id, progression_level, label_key
+    from step_exercises
     union
-    select reach.skill_id, reach.step_index, edge.harder_id, reach.label_key
+    select reach.skill_id, reach.step_index, edge.harder_id, reach.progression_level, reach.label_key
     from step_reach reach
     join harder_edges edge on edge.easier_id = reach.exercise_id
   ),
-  step_hits as (
-    select distinct q.logged_exercise_id, a.skill_id, reach.step_index, step.label
-    from qualified_exercises q
-    join activity a on a.logged_exercise_id = q.logged_exercise_id
+  step_matches as (
+    select distinct a.logged_exercise_id, a.skill_id, reach.step_index, step.label
+    from activity a
+    join session_exercises se on se.id = a.logged_exercise_id
     join step_reach reach on reach.skill_id = a.skill_id
       and (
-        reach.exercise_id = q.catalog_id
-        or reach.label_key = public.exercise_name_key(q.name)
+        reach.exercise_id = se.catalog_id
+        or reach.label_key = public.exercise_name_key(se.name)
         or exists (
           select 1 from public.skill_step_exercise_aliases alias
           where alias.skill_id = reach.skill_id and alias.step_index = reach.step_index
-            and public.exercise_name_tokens(alias.exercise_name) = public.exercise_name_tokens(q.name)
+            and public.exercise_name_tokens(alias.exercise_name) = public.exercise_name_tokens(se.name)
+        )
+        or exists (
+          select 1 from public.exercise_skill_profiles performed_profile
+          where performed_profile.exercise_id = se.catalog_id
+            and performed_profile.skill_id = reach.skill_id
+            and performed_profile.role = 'progression'
+            and performed_profile.progression_level is not null
+            and reach.progression_level is not null
+            and performed_profile.progression_level >= reach.progression_level
         )
       )
     join step_exercises step on step.skill_id = reach.skill_id and step.step_index = reach.step_index
+  ),
+  step_hits as (
+    select distinct step_match.logged_exercise_id, step_match.skill_id, step_match.step_index, step_match.label
+    from step_matches step_match
+    join qualified_exercises q on q.logged_exercise_id = step_match.logged_exercise_id
   ),
   step_sources as (
     select distinct on (skill_id, step_index) skill_id, step_index, logged_exercise_id
@@ -4008,10 +4433,17 @@ begin
     returning us.skill_id, us.name, us.cur_step as new_cur
   ),
   history_written as (
-    insert into public.skill_history(user_id, skill_id, date, text, source_session_id, source_exercise_id)
+    insert into public.skill_history as current_history(user_id, skill_id, date, text, source_session_id, source_exercise_id)
     select target_user, activity.skill_id, wl.date,
       activity.name || ': ' || coalesce(activity.actuals, 'sets logged') ||
       case when hits.step_index is not null then ' — progression rung completed: ' || coalesce(hits.labels, 'step ' || (hits.step_index + 1)::text)
+           when ladder.labels is not null then ' — ladder step exercise (' || ladder.labels || '); target not met ('
+             || activity.done_set_count::text || '/' || activity.required_sets::text || ' sets'
+             || case when activity.metric in ('hold','duration') and activity.required_hold > 0
+                  then ', at least ' || activity.required_hold::text || ' sec per set'
+                  when activity.metric = 'reps' and activity.required_reps > 0
+                  then ', at least ' || activity.required_reps::text || ' reps per set'
+                  else '' end || ')'
            when activity.target_met then ' — target met; supporting exercise logged, ladder unchanged'
            else ' — supporting skill practice logged, ladder unchanged' end,
       target_log, activity.logged_exercise_id
@@ -4023,9 +4455,15 @@ begin
       from step_hits hit
       where hit.logged_exercise_id = activity.logged_exercise_id and hit.skill_id = activity.skill_id
     ) hits on true
+    left join lateral (
+      select string_agg(distinct step_match.label, ', ' order by step_match.label) as labels
+      from step_matches step_match
+      where step_match.logged_exercise_id = activity.logged_exercise_id and step_match.skill_id = activity.skill_id
+    ) ladder on true
     on conflict (user_id, skill_id, source_session_id, source_exercise_id)
       where source_session_id is not null and source_exercise_id is not null
-    do nothing
+    do update set date = excluded.date, text = excluded.text
+      where current_history.text is distinct from excluded.text
     returning skill_id
   ),
   advance_messages as (
@@ -4044,7 +4482,48 @@ begin
     'exerciseSkillEntries', (select count(*) from history_written)
   ) into result;
 
+  update public.workout_logs
+  set skill_synced_at = now()
+  where user_id = target_user and id = target_log;
+
   return coalesce(result, '{"advances":[],"skillsUpdated":0,"exerciseSkillEntries":0}'::jsonb);
+end;
+$$;
+
+create or replace function public.sync_pending_workout_skill_progress(
+  target_user uuid, batch_size integer default 10
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  session_row record;
+  processed integer := 0;
+  has_more boolean;
+begin
+  if auth.uid() is not null and auth.uid() <> target_user then
+    raise exception 'not authorized to sync another user''s workouts';
+  end if;
+
+  for session_row in
+    select id
+    from public.workout_logs
+    where user_id = target_user and skill_synced_at is null
+    order by date, started_at, id
+    limit greatest(1, least(coalesce(batch_size, 10), 10))
+  loop
+    perform public.sync_workout_skill_progress(target_user, session_row.id);
+    processed := processed + 1;
+  end loop;
+
+  select exists (
+    select 1 from public.workout_logs
+    where user_id = target_user and skill_synced_at is null
+  ) into has_more;
+
+  return jsonb_build_object('processed', processed, 'hasMore', has_more);
 end;
 $$;
 
@@ -4052,18 +4531,585 @@ revoke all on function public.resolve_skill_step_exercise(text, integer, text) f
 grant execute on function public.resolve_skill_step_exercise(text, integer, text) to authenticated;
 revoke all on function public.sync_workout_skill_progress(uuid, text) from public, anon;
 grant execute on function public.sync_workout_skill_progress(uuid, text) to authenticated;
+revoke all on function public.sync_pending_workout_skill_progress(uuid, integer) from public, anon;
+grant execute on function public.sync_pending_workout_skill_progress(uuid, integer) to authenticated;
 
--- Existing sessions must be reconciled too: older sessions were stored before
--- the sync RPC existed. Ordering oldest-to-newest leaves each skill PR aligned
--- with the most recent logged performance; source IDs make this rerunnable.
+
+-- Phase 12/12: skill-aware exercise relationships. Apply after part 11.
+-- Build a structured relevance profile for the complete exercise catalog.
+-- Progression links certify ladder rungs; supporting links feed skill usage
+-- and history without pretending to be a harder progression.
+
+create table if not exists public.exercise_skill_profiles (
+  exercise_id text not null references public.exercise_catalog(id) on delete cascade,
+  skill_id text not null references public.skill_catalog(id) on delete cascade,
+  role text not null check (role in ('progression','supporting','prerequisite','alternative')),
+  confidence numeric(4,3) not null check (confidence >= 0 and confidence <= 1),
+  progression_level numeric(5,2),
+  rationale text not null,
+  primary key (exercise_id, skill_id)
+);
+alter table public.exercise_skill_profiles
+  add column if not exists progression_level numeric(5,2);
+alter table public.exercise_skill_profiles enable row level security;
+drop policy if exists "exercise skill profiles read" on public.exercise_skill_profiles;
+create policy "exercise skill profiles read" on public.exercise_skill_profiles
+  for select to authenticated using (true);
+grant select on public.exercise_skill_profiles to authenticated;
+
+-- These are exercise-to-skill roles, not name-equality rung matches. The
+-- catalog category, movement pattern, explicit skill tags, and movement family
+-- determine which skills receive supporting statistics.
+delete from public.exercise_skill_profiles;
+with exercise_features as (
+  select e.id, e.name, lower(e.name) as name_lc, e.category, e.movement_pattern,
+    e.skill_tag, e.skill_tags,
+    coalesce(array_agg(distinct c.category_id) filter (where c.category_id is not null), '{}'::text[]) as category_ids
+  from public.exercise_catalog e
+  left join public.exercise_catalog_categories c on c.exercise_id = e.id
+  group by e.id, e.name, e.category, e.movement_pattern, e.skill_tag, e.skill_tags
+), candidate_profiles as (
+  select f.id exercise_id, 'planche'::text skill_id, 'supporting'::text role,
+    case when f.name_lc ~ '(planche|maltese|victorian)' then 0.990 else 0.850 end confidence,
+    case when f.name_lc ~ '(planche|maltese|victorian)' then 'Movement family identifies straight-arm planche or maltese work.' else 'Catalogued in planche progressions.' end rationale
+  from exercise_features f where f.name_lc ~ '(planche|maltese|victorian)' or '07-planche-progressions' = any(f.category_ids)
+
+  union all
+  select f.id, 'pseudoplanche', 'supporting',
+    case when f.name_lc ~ '(pseudo.?planche|planche.?lean)' then 0.980 else 0.650 end,
+    case when f.name_lc ~ '(pseudo.?planche|planche.?lean)' then 'Movement directly trains forward-lean pressing.' else 'Pressing strength supports pseudo-planche work.' end
+  from exercise_features f where f.name_lc ~ '(pseudo.?planche|planche.?lean)'
+    or (f.movement_pattern = 'push' and f.category_ids && array['01-push-exercises','02-ring-push-exercises','03-dip-and-bar-push-exercises']::text[])
+
+  union all
+  select f.id, 'ninety', 'supporting',
+    case when f.name_lc ~ '(90.?degree|ninety.?degree)' then 0.990 else 0.800 end,
+    case when f.name_lc ~ '(90.?degree|ninety.?degree)' then 'Exercise is part of the 90-degree push-up family.' else 'Planche-lean pressing is a direct strength prerequisite.' end
+  from exercise_features f where f.name_lc ~ '(90.?degree|ninety.?degree)'
+    or f.name_lc ~ '(pseudo.?planche push.?up|planche.?lean push.?up)'
+
+  union all
+  select f.id, 'hspu', 'supporting',
+    case when f.name_lc ~ '(handstand push.?up|hspu)' then 0.990 else 0.850 end,
+    case when f.name_lc ~ '(handstand push.?up|hspu)' then 'Exercise is a handstand-press variation.' else 'Pike pressing builds the same vertical-press strength.' end
+  from exercise_features f where f.name_lc ~ '(handstand push.?up|hspu|pike push.?up)'
+
+  union all
+  select f.id, 'ringdips', 'supporting',
+    case when f.name_lc ~ '(ring.*dip|dip.*ring|ring support)' then 0.980 else 0.760 end,
+    case when f.name_lc ~ '(ring.*dip|dip.*ring|ring support)' then 'Ring dip or support variation.' else 'Dip-pattern strength supports ring dips.' end
+  from exercise_features f where f.name_lc ~ '(ring.*dip|dip.*ring|ring support)'
+    or ('03-dip-and-bar-push-exercises' = any(f.category_ids) and f.name_lc ~ '(dip|support)')
+    or ('02-ring-push-exercises' = any(f.category_ids) and f.name_lc ~ '(dip|support)')
+
+  union all
+  select f.id, 'muscleup', 'supporting',
+    case when f.name_lc like '%muscle-up%' and f.name_lc not like '%ring%' then 0.990 else 0.780 end,
+    case when f.name_lc like '%muscle-up%' and f.name_lc not like '%ring%' then 'Bar muscle-up or transition movement.' else 'High pulling or transition strength supports the bar muscle-up.' end
+  from exercise_features f where (f.name_lc like '%muscle-up%' and f.name_lc not like '%ring%')
+    or ('06-muscle-up-exercises' = any(f.category_ids) and f.name_lc not like '%ring%')
+    or (f.category_ids && array['04-pull-exercises','05-ring-pull-exercises']::text[] and f.name_lc ~ '(explosive|chest.?to.?bar|high pull|false.?grip|transition)')
+
+  union all
+  select f.id, 'ringmuscleup', 'supporting',
+    case when f.name_lc ~ '(ring.*muscle-up|ring.*transition|false.?grip.*ring)' then 0.990 else 0.820 end,
+    case when f.name_lc ~ '(ring.*muscle-up|ring.*transition|false.?grip.*ring)' then 'Ring-specific transition or false-grip movement.' else 'Ring pulling or support contributes to ring muscle-up preparation.' end
+  from exercise_features f where f.name_lc ~ '(ring.*muscle-up|ring.*transition|false.?grip.*ring)'
+    or ('06-muscle-up-exercises' = any(f.category_ids) and f.name_lc like '%ring%')
+    or (f.category_ids && array['02-ring-push-exercises','05-ring-pull-exercises']::text[] and f.name_lc ~ '(ring.*(dip|support|pull|row)|false.?grip)')
+
+  union all
+  select f.id, 'frontlever', 'supporting',
+    case when f.name_lc like '%front lever%' then 0.990 else 0.720 end,
+    case when f.name_lc like '%front lever%' then 'Exercise is a front-lever progression or variation.' else 'Horizontal pulling or active-hang strength supports front-lever control.' end
+  from exercise_features f where f.name_lc like '%front lever%'
+    or '08-front-lever-progressions' = any(f.category_ids)
+    or (f.category_ids && array['04-pull-exercises','05-ring-pull-exercises']::text[] and f.name_lc ~ '(row|pull-up|pull-up|active hang|scapular)')
+
+  union all
+  select f.id, 'backlever', 'supporting',
+    case when f.name_lc ~ '(back lever|skin the cat|german hang|hefesto)' then 0.990 else 0.800 end,
+    case when f.name_lc ~ '(back lever|skin the cat|german hang|hefesto)' then 'Exercise belongs to the back-lever shoulder-extension family.' else 'Catalogued in back-lever progressions.' end
+  from exercise_features f where f.name_lc ~ '(back lever|skin the cat|german hang|hefesto)'
+    or '09-back-lever-progressions' = any(f.category_ids)
+
+  union all
+  select f.id, 'onearm', 'supporting',
+    case when f.name_lc ~ '(one.?arm pull.?up|archer pull.?up|typewriter pull.?up|assisted one.?arm|weighted pull.?up)' then 0.950 else 0.700 end,
+    case when f.name_lc ~ '(one.?arm pull.?up|archer pull.?up|typewriter pull.?up|assisted one.?arm|weighted pull.?up)'
+      then 'Unilateral or loaded pulling variation directly supports one-arm pull-up capacity.'
+      else 'Vertical or horizontal pulling volume contributes supporting strength for one-arm pulling.' end
+  from exercise_features f
+  where f.name_lc ~ '(one.?arm pull.?up|archer pull.?up|typewriter pull.?up|assisted one.?arm|weighted pull.?up)'
+    or ((f.category_ids && array['04-pull-exercises','05-ring-pull-exercises']::text[]) and f.movement_pattern = 'pull')
+
+  union all
+  select f.id, 'handstand', 'supporting',
+    case when f.name_lc like '%handstand%' then 0.990 else 0.700 end,
+    case when f.name_lc like '%handstand%' then 'Exercise is a handstand balance or position variation.' else 'Wrist or overhead preparation supports handstand practice.' end
+  from exercise_features f where f.name_lc like '%handstand%'
+    or ('17-warm-up-and-mobility' = any(f.category_ids) and f.name_lc ~ '(wrist|shoulder|overhead)')
+
+  union all
+  select f.id, 'humanflag', 'supporting',
+    case when f.name_lc like '%human flag%' then 0.990 else 0.800 end,
+    case when f.name_lc like '%human flag%' then 'Exercise is a human-flag position or variation.' else 'Lateral trunk, pole-grip, or side-hang work supports human-flag control.' end
+  from exercise_features f where f.name_lc like '%human flag%'
+    or '11-human-flag-progressions' = any(f.category_ids)
+    or f.name_lc ~ '(side plank|side hang|vertical pole grip|vertical flag)'
+
+  union all
+  select f.id, 'lsit', 'supporting',
+    case when f.name_lc ~ '(l.?sit|v.?sit|compression)' then 0.990 else 0.720 end,
+    case when f.name_lc ~ '(l.?sit|v.?sit|compression)' then 'Exercise is an L-sit, V-sit, or active-compression variation.' else 'Core or hip-flexion work supports L-sit compression.' end
+  from exercise_features f where f.name_lc ~ '(l.?sit|v.?sit|compression)'
+    or '12-l-sit-v-sit-and-compression' = any(f.category_ids)
+    or f.name_lc ~ '(hanging (knee|leg) raise|lying leg raise|v-up)'
+
+  union all
+  select f.id, 'dragonflag', 'supporting',
+    case when f.name_lc ~ '(dragon flag|hollow body)' then 0.990 else 0.700 end,
+    case when f.name_lc ~ '(dragon flag|hollow body)' then 'Exercise is a dragon-flag or hollow-body progression.' else 'Anterior-core strength supports dragon-flag control.' end
+  from exercise_features f where f.name_lc ~ '(dragon flag|hollow body|candlestick)'
+    or '13-core-exercises' = any(f.category_ids)
+
+  union all
+  select f.id, 'pistol', 'supporting',
+    case when f.name_lc ~ '(pistol|shrimp squat)' then 0.990 else 0.700 end,
+    case when f.name_lc ~ '(pistol|shrimp squat)' then 'Exercise is a pistol or shrimp-squat variation.' else 'Squat, lunge, or single-leg strength supports pistol-squat capacity.' end
+  from exercise_features f where '14-leg-exercises' = any(f.category_ids)
+    or f.name_lc ~ '(pistol squat|shrimp squat)'
+
+  union all
+  select f.id, f.skill_tag, 'supporting', 0.900,
+    'Explicit skill tag on the exercise catalog entry.'
+  from exercise_features f join public.skill_catalog s on s.id = f.skill_tag
+  where f.skill_tag is not null
+
+  union all
+  select f.id, tag.skill_id, 'supporting', 0.920,
+    'Explicit skill relationship already assigned to this exercise in the library.'
+  from exercise_features f
+  cross join lateral unnest(coalesce(f.skill_tags, '{}'::text[])) as tag(skill_id)
+  join public.skill_catalog s on s.id = tag.skill_id
+), deduped_profiles as (
+  select distinct on (exercise_id, skill_id) exercise_id, skill_id, role, confidence, rationale
+  from candidate_profiles
+  order by exercise_id, skill_id, confidence desc
+)
+insert into public.exercise_skill_profiles(exercise_id, skill_id, role, confidence, rationale)
+select exercise_id, skill_id, role, confidence, rationale from deduped_profiles
+on conflict (exercise_id, skill_id) do update set
+  role = excluded.role, confidence = excluded.confidence, progression_level = null, rationale = excluded.rationale;
+
+-- A mapped rung has the strongest relationship. This list is intentionally
+-- driven by each user's actual ladder mapping, not by a movement-name guess.
+insert into public.exercise_skill_profiles(exercise_id, skill_id, role, confidence, rationale)
+select distinct step.exercise_id, step.skill_id, 'progression', 1.000,
+  'Explicitly mapped to this user skill progression rung.'
+from public.user_skill_steps step
+where step.exercise_id is not null
+on conflict (exercise_id, skill_id) do update set
+  role = excluded.role, confidence = excluded.confidence, rationale = excluded.rationale;
+
+-- Add the missing entry-level L-sit position so the first rung has a real
+-- exercise identity and can be certified by a harder L-sit variation.
+insert into public.exercise_catalog(
+  id, name, metric, default_sets, default_reps, default_hold, rest_seconds, notes,
+  skill_tag, sort, category, difficulty, equipment, primary_muscles, secondary_muscles,
+  movement_pattern, exercise_type, skill_tags, instructions, instruction_steps,
+  technique_cues, common_mistakes, safety_notes
+)
+select 'exc-' || substr(md5(lower('Foot-Supported L-Sit')), 1, 12), 'Foot-Supported L-Sit',
+  'hold', 3, null, '10-20', 90, 'Use light foot support while building straight-arm support and compression.',
+  'lsit', 1200, 'L-Sit, V-Sit and Compression', 'Beginner', array['Parallel bars or parallettes']::text[],
+  array['Shoulders','Core','Hip flexors']::text[], array['Triceps']::text[], 'core', 'isometric', array['lsit']::text[],
+  'Hold a tucked or partially extended L-sit with the feet lightly supported.',
+  array[
+    'Set your hands on stable bars or parallettes at hip width and press your shoulders down.',
+    'Lift into a compact tuck while keeping your arms straight and chest tall.',
+    'Rest your heels lightly on a box or the floor; use only enough support to keep your hips lifted.',
+    'Brace your trunk, breathe steadily, and gradually reduce the foot pressure as the hold improves.'
+  ]::text[],
+  array['Keep shoulders away from ears.','Press evenly through both hands.','Reduce foot help gradually.']::text[],
+  array['Shrugging or bending the elbows.','Pushing heavily through the feet instead of holding the body up.','Letting the hips drop or forcing a painful wrist position.']::text[],
+  'Use stable equipment and stop if wrist or shoulder pain occurs.'
+where not exists (select 1 from public.exercise_catalog e where lower(trim(e.name)) = lower('Foot-Supported L-Sit'))
+on conflict (id) do nothing;
+
+insert into public.exercise_catalog_categories(exercise_id, category_id, sort_index)
+select e.id, '12-l-sit-v-sit-and-compression', 1200
+from public.exercise_catalog e where lower(trim(e.name)) = lower('Foot-Supported L-Sit')
+on conflict (exercise_id, category_id) do update set sort_index = excluded.sort_index;
+
+-- The programme uses this named tuck-to-full drill; normalize its catalog
+-- metadata and guide even when it was first created from the plan template.
+insert into public.exercise_catalog(
+  id, name, metric, default_sets, default_reps, default_hold, rest_seconds, notes,
+  skill_tag, sort, category, difficulty, equipment, primary_muscles, secondary_muscles,
+  movement_pattern, exercise_type, skill_tags, instructions, instruction_steps,
+  technique_cues, common_mistakes, safety_notes
+)
+select 'exc-' || substr(md5(lower('L-sit (tuck to full)')), 1, 12), 'L-sit (tuck to full)',
+  'hold', 3, null, '10-20', 90, 'Progress from a controlled tuck toward the extended L position.',
+  'lsit', 1201, 'L-Sit, V-Sit and Compression', 'Intermediate', array['Parallel bars or parallettes']::text[],
+  array['Shoulders','Core','Hip flexors']::text[], array['Triceps']::text[], 'core', 'isometric', array['lsit']::text[],
+  'Use only the tuck-to-extension range that you can hold without losing shoulder or trunk position.',
+  array[
+    'Set your hands firmly on stable bars or parallettes and press the shoulders down.',
+    'Lift into a compact tuck with elbows straight and ribs controlled.',
+    'Extend the knees gradually toward the L-sit position while keeping the hips lifted.',
+    'Return to the tuck with control; stop the set when the shoulders shrug or hips drop.'
+  ]::text[],
+  array['Keep elbows straight.','Push tall through the shoulders.','Extend only as far as you can control.']::text[],
+  array['Dropping the hips while extending the legs.','Bending the elbows to hold the body up.','Swinging into the tuck or extension.']::text[],
+  'Use stable equipment and stop if wrist or shoulder pain occurs.'
+where not exists (select 1 from public.exercise_catalog e where lower(trim(e.name)) = lower('L-sit (tuck to full)'))
+on conflict (id) do nothing;
+
+update public.exercise_catalog set
+  metric = 'hold', default_sets = 3, default_reps = null, default_hold = '10-20', rest_seconds = 90,
+  category = 'L-Sit, V-Sit and Compression', difficulty = 'Intermediate', skill_tag = 'lsit',
+  skill_tags = array['lsit']::text[], movement_pattern = 'core', exercise_type = 'isometric',
+  instructions = 'Use only the tuck-to-extension range that you can hold without losing shoulder or trunk position.',
+  instruction_steps = array[
+    'Set your hands firmly on stable bars or parallettes and press the shoulders down.',
+    'Lift into a compact tuck with elbows straight and ribs controlled.',
+    'Extend the knees gradually toward the L-sit position while keeping the hips lifted.',
+    'Return to the tuck with control; stop the set when the shoulders shrug or hips drop.'
+  ]::text[],
+  technique_cues = array['Keep elbows straight.','Push tall through the shoulders.','Extend only as far as you can control.']::text[],
+  common_mistakes = array['Dropping the hips while extending the legs.','Bending the elbows to hold the body up.','Swinging into the tuck or extension.']::text[],
+  safety_notes = 'Use stable equipment and stop if wrist or shoulder pain occurs.'
+where lower(trim(name)) = lower('L-sit (tuck to full)');
+
+insert into public.exercise_catalog_categories(exercise_id, category_id, sort_index)
+select e.id, '12-l-sit-v-sit-and-compression', 1201
+from public.exercise_catalog e where lower(trim(e.name)) = lower('L-sit (tuck to full)')
+on conflict (exercise_id, category_id) do update set sort_index = excluded.sort_index;
+
+-- Repair the dragon-flag family and fill its missing progression identities.
+insert into public.exercise_catalog(
+  id, name, metric, default_sets, default_reps, default_hold, rest_seconds, notes,
+  skill_tag, sort, category, difficulty, equipment, primary_muscles, secondary_muscles,
+  movement_pattern, exercise_type, skill_tags, instructions, instruction_steps,
+  technique_cues, common_mistakes, safety_notes
+)
+select 'exc-' || substr(md5(lower(v.name)), 1, 12), v.name, 'hold', 3, null, '5-10', 120,
+  'Use a controlled lever length that keeps the trunk rigid.', 'dragonflag', v.sort,
+  'Core Exercises', v.difficulty, array['Bench or stable anchor']::text[],
+  array['Core','Lats','Shoulders']::text[], array['Glutes']::text[], 'core', 'isometric', array['dragonflag']::text[],
+  v.instructions, v.instruction_steps, v.technique_cues, v.common_mistakes,
+  'Anchor securely, use a range you can control, and stop if the lower back or shoulders hurt.'
+from (values
+  ('Straddle Dragon Flag', 1281, 'Advanced', 'Hold the straddle lever with the pelvis tucked and trunk rigid.',
+    array['Brace on a secure bench or anchor and establish a stable shoulder position.','Lift into a straddle lever with both legs extended apart.','Keep ribs down and hips aligned; shorten the lever if the low back arches.','Breathe behind the brace and exit with control.']::text[],
+    array['Keep the hips level.','Use a controlled straddle width.','Shorten the lever before form breaks.']::text[],
+    array['Arching the lower back.','Using momentum to enter or exit.','Opening the straddle wider than trunk control allows.']::text[]),
+  ('Single-Leg Dragon Flag', 1282, 'Advanced', 'Extend one leg while keeping the other tucked to reduce the full-lever demand.',
+    array['Secure the upper-body anchor and brace before lifting.','Keep one knee tucked while extending the other leg.','Maintain a straight trunk line and switch sides only if both sides stay controlled.','Lower or hold only through the range you can own.']::text[],
+    array['Keep the tucked knee close.','Keep hips level as the leg extends.','Use the same range on both sides.']::text[],
+    array['Letting the extended leg pull the hips into an arch.','Twisting to one side.','Forcing the straight leg lower than control allows.']::text[])
+) as v(name, sort, difficulty, instructions, instruction_steps, technique_cues, common_mistakes)
+where not exists (select 1 from public.exercise_catalog e where lower(trim(e.name)) = lower(v.name))
+on conflict (id) do nothing;
+
+insert into public.exercise_catalog_categories(exercise_id, category_id, sort_index)
+select e.id, '13-core-exercises', e.sort - 1200
+from public.exercise_catalog e
+where lower(trim(e.name)) in ('straddle dragon flag','single-leg dragon flag')
+on conflict (exercise_id, category_id) do update set sort_index = excluded.sort_index;
+
+-- These aliases bind ladder labels to canonical exercise IDs once. Workout
+-- matching after that uses the directed progression graph, not fuzzy name
+-- similarity. The transition drill sits above tuck L-sit and below one-leg.
+insert into public.skill_step_exercise_aliases(skill_id, step_index, exercise_name) values
+  ('lsit', 0, 'Foot-Supported L-Sit'),
+  ('lsit', 1, 'L-sit (tuck to full)'),
+  ('dragonflag', 0, 'Hollow Body Hold'),
+  ('dragonflag', 1, 'Tuck Dragon Flag Negative'),
+  ('dragonflag', 1, 'Negative Dragon Flag'),
+  ('dragonflag', 1, 'Dragon Flag Negatives'),
+  ('dragonflag', 2, 'Tuck Dragon Flag'),
+  ('dragonflag', 3, 'Straddle Dragon Flag'),
+  ('dragonflag', 4, 'Single-Leg Dragon Flag'),
+  ('dragonflag', 5, 'Full Dragon Flag')
+on conflict do nothing;
+
+update public.user_skill_steps step set exercise_id = public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label)
+where step.exercise_id is null;
+update public.user_skill_steps step set exercise_id = exercise.id
+from public.exercise_catalog exercise
+where step.skill_id = 'lsit' and step.step_index = 0
+  and lower(trim(step.label)) in ('foot-supported l-sit','foot supported l-sit')
+  and lower(trim(exercise.name)) = 'foot-supported l-sit';
+update public.user_skill_steps step set exercise_id = exercise.id
+from public.exercise_catalog exercise
+where step.skill_id = 'lsit' and step.step_index = 1
+  and lower(trim(step.label)) = 'tuck l-sit'
+  and lower(trim(exercise.name)) = 'tuck l-sit';
+
+-- Include new catalog nodes and any newly resolved user ladder nodes in the
+-- profile index before rebuilding the API-facing relationship tables.
+insert into public.exercise_skill_profiles(exercise_id, skill_id, role, confidence, rationale)
+select e.id, 'lsit', 'supporting', 1.000, 'L-sit family movement; progression level is established by directed links.'
+from public.exercise_catalog e where lower(trim(e.name)) in ('foot-supported l-sit','l-sit (tuck to full)')
+on conflict (exercise_id, skill_id) do update set role = excluded.role, confidence = excluded.confidence, rationale = excluded.rationale;
+insert into public.exercise_skill_profiles(exercise_id, skill_id, role, confidence, rationale)
+select e.id, 'dragonflag', 'supporting', 1.000, 'Dragon-flag progression family movement.'
+from public.exercise_catalog e where lower(trim(e.name)) in ('straddle dragon flag','single-leg dragon flag')
+on conflict (exercise_id, skill_id) do update set role = excluded.role, confidence = excluded.confidence, rationale = excluded.rationale;
+insert into public.exercise_skill_profiles(exercise_id, skill_id, role, confidence, rationale)
+select distinct step.exercise_id, step.skill_id, 'progression', 1.000,
+  'Explicitly mapped to this user skill progression rung.'
+from public.user_skill_steps step where step.exercise_id is not null
+on conflict (exercise_id, skill_id) do update set role = excluded.role, confidence = excluded.confidence, rationale = excluded.rationale;
+
+-- The library API and workout synchronizer consume these normalized links.
+delete from public.exercise_catalog_skills;
+insert into public.exercise_catalog_skills(exercise_id, skill_id, relationship_type)
+select exercise_id, skill_id,
+  case when role = 'prerequisite' then 'prerequisite' else 'supporting' end
+from public.exercise_skill_profiles
+on conflict (exercise_id, skill_id, relationship_type) do nothing;
+
+update public.exercise_catalog e set
+  skill_tags = coalesce((select array_agg(profile.skill_id order by profile.confidence desc, profile.skill_id)
+    from public.exercise_skill_profiles profile where profile.exercise_id = e.id), '{}'::text[]),
+  skill_tag = (select profile.skill_id from public.exercise_skill_profiles profile
+    where profile.exercise_id = e.id order by (profile.role = 'progression') desc, profile.confidence desc, profile.skill_id limit 1);
+
+-- Remove the reversed dragon-flag edge from the earlier seed, then persist the
+-- easier-to-harder chain used to credit all lower rungs from a harder hold.
+delete from public.exercise_relationships easier_wrong
+using public.exercise_catalog source, public.exercise_catalog target
+where easier_wrong.source_exercise_id = source.id and easier_wrong.target_exercise_id = target.id
+  and easier_wrong.relationship_type = 'progression'
+  and lower(trim(source.name)) = 'tuck dragon flag'
+  and lower(trim(target.name)) = 'negative dragon flag';
+
+with progression(source_name, target_name, note) as (values
+  ('Foot-Supported L-Sit','Tuck L-Sit','Reduce foot support, then hold the tuck with straight arms.'),
+  ('Tuck L-Sit','L-sit (tuck to full)','Progress from a compact tuck toward the extended L position.'),
+  ('Tuck L-Sit','One-Leg L-Sit','Extend one leg while keeping the shoulders depressed.'),
+  ('One-Leg L-Sit','Full L-Sit','Extend both legs while maintaining compression.'),
+  ('Full L-Sit','L-Sit to V-Sit Raise','Increase active compression and leg height.'),
+  ('L-Sit to V-Sit Raise','V-Sit','Raise the legs above hip height with control.'),
+  ('Hollow Body Hold','Negative Dragon Flag','Transfer hollow-body control to a short controlled eccentric.'),
+  ('Negative Dragon Flag','Tuck Dragon Flag','Build the tucked dragon-flag movement after controlling the descent.'),
+  ('Tuck Dragon Flag','Straddle Dragon Flag','Lengthen the lever while the legs stay separated.'),
+  ('Straddle Dragon Flag','Single-Leg Dragon Flag','Increase unilateral lever demand while keeping the trunk rigid.'),
+  ('Single-Leg Dragon Flag','Full Dragon Flag','Close the legs only after the longer lever is controlled.')
+)
+insert into public.exercise_relationships(id, source_exercise_id, target_exercise_id, relationship_type, notes)
+select 'rel-' || substr(md5('progression|' || lower(p.source_name) || '|' || lower(p.target_name)), 1, 12),
+  source.id, target.id, 'progression', p.note
+from progression p
+join public.exercise_catalog source on lower(trim(source.name)) = lower(trim(p.source_name))
+join public.exercise_catalog target on lower(trim(target.name)) = lower(trim(p.target_name))
+where source.id <> target.id
+on conflict (source_exercise_id, target_exercise_id, relationship_type) do update set notes = excluded.notes;
+
+-- Rebuild the progression roles after adding the corrected L-sit and
+-- dragon-flag edges in this migration.
+with recursive harder_edges(easier_id, harder_id) as (
+  select relation.source_exercise_id, relation.target_exercise_id
+  from public.exercise_relationships relation
+  where relation.relationship_type in ('progression','harder_variation','prerequisite')
+  union
+  select relation.target_exercise_id, relation.source_exercise_id
+  from public.exercise_relationships relation
+  where relation.relationship_type in ('easier_variation','regression')
+), rung_reach(skill_id, exercise_id) as (
+  select step.skill_id, step.exercise_id
+  from public.user_skill_steps step where step.exercise_id is not null
+  union
+  select reach.skill_id, edge.harder_id
+  from rung_reach reach join harder_edges edge on edge.easier_id = reach.exercise_id
+)
+insert into public.exercise_skill_profiles as current_profile(exercise_id, skill_id, role, confidence, rationale)
+select distinct reach.exercise_id, reach.skill_id, 'progression', 0.980,
+  'Directed harder-variation path from a mapped rung; meeting its target can satisfy easier rungs.'
+from rung_reach reach
+join public.exercise_skill_profiles profile on profile.exercise_id = reach.exercise_id and profile.skill_id = reach.skill_id
+on conflict (exercise_id, skill_id) do update set
+  role = excluded.role, confidence = greatest(current_profile.confidence, excluded.confidence), rationale = excluded.rationale;
+
+-- Give catalog variations a skill-specific progression rank. The rank is
+-- deliberately separate for each skill: a push-up can support several skills
+-- without becoming a ladder rung for any of them. Only named, biomechanically
+-- direct variations receive a rank; broad accessories stay supporting-only.
+with ranked_patterns(skill_id, progression_level, priority, name_pattern, rationale) as (values
+  ('planche',0.00,1,'(planche lean|wide planche lean)','Straight-arm forward lean is the entry planche loading rung.'),
+  ('planche',1.00,2,'(frog stand|crow stand|straight-arm frog)','Balanced frog or crow support precedes the tuck planche.'),
+  ('planche',1.50,3,'band-assisted planche','Assistance reduces the full planche lever.'),
+  ('planche',2.00,4,'^tuck planche$','Compact tuck planche position.'),
+  ('planche',3.00,5,'advanced tuck planche','Longer lever than the compact tuck.'),
+  ('planche',3.50,6,'(half-lay planche|one-leg planche)','Partially extended planche lever.'),
+  ('planche',4.00,7,'straddle planche','Extended straddle planche lever.'),
+  ('planche',5.00,8,'full planche( hold)?$','Straight body planche hold.'),
+  ('planche',2.50,9,'^tuck planche push.?up$','Dynamic pressing with a compact planche lever.'),
+  ('planche',3.50,10,'advanced tuck planche push.?up','Dynamic pressing with the advanced tuck lever.'),
+  ('planche',4.50,11,'straddle planche push.?up','Dynamic pressing with a straddle lever.'),
+  ('planche',6.00,12,'full planche push.?up','Full-lever planche pressing.'),
+  ('planche',3.00,13,'planche raise','Dynamic planche strength through a controlled range.'),
+  ('planche',5.50,14,'(maltese|victorian)','Straight-arm skills with demands beyond a full planche.'),
+  ('planche',6.00,15,'planche 360|planche to maltese lean|tuck maltese|maltese progression','Advanced planche or maltese variation.'),
+  ('planche',6.50,16,'full maltese|full victorian','Straight-arm lever beyond full planche.'),
+
+  ('pseudoplanche',0.00,1,'(protracted plank|planche lean)','Entry straight-arm protraction and forward-lean control.'),
+  ('pseudoplanche',1.00,2,'pseudo.?planche hold','Static pseudo-planche lean hold.'),
+  ('pseudoplanche',2.00,3,'^pseudo.?planche push.?up$','Partial-lean pseudo-planche push-up.'),
+  ('pseudoplanche',3.00,4,'deep pseudo.?planche push.?up','Increased pseudo-planche push-up range.'),
+  ('pseudoplanche',4.00,5,'feet.?elevated pseudo.?planche','Elevated feet increase forward-lean load.'),
+  ('pseudoplanche',5.00,6,'full.?lean pseudo.?planche','Full-lean pseudo-planche push-up.'),
+
+  ('ninety',0.00,1,'^pseudo.?planche push.?up$','Base bent-arm planche-lean strength.'),
+  ('ninety',1.00,2,'deep pseudo.?planche push.?up','Greater depth in the bent-arm lean.'),
+  ('ninety',2.00,3,'planche.?lean push.?up','Greater forward lean through the push-up.'),
+  ('ninety',3.00,4,'tuck 90.?degree','Compact 90-degree bent-arm position.'),
+  ('ninety',4.00,5,'straddle 90.?degree','Straddle lever in the 90-degree push-up.'),
+  ('ninety',5.00,6,'full 90.?degree','Full 90-degree push-up variation.'),
+
+  ('hspu',0.00,1,'^pike push.?up$','Pike push-up is the entry vertical pressing variation.'),
+  ('hspu',1.00,2,'feet.?elevated pike push.?up','Elevated pike increases shoulder loading.'),
+  ('hspu',2.00,3,'(wall hspu negative|handstand push.?up negative)','Controlled eccentric toward a wall handstand push-up.'),
+  ('hspu',3.00,4,'(wall hspu|wall.?assisted handstand push.?up|chest.?to.?wall handstand push.?up|back.?to.?wall handstand push.?up)','Full-range wall-assisted vertical press.'),
+  ('hspu',4.00,5,'deficit.*(hspu|handstand push.?up)','Increased range deficit wall press.'),
+  ('hspu',5.00,6,'freestanding handstand push.?up','Unsupported handstand push-up.'),
+
+  ('ringdips',0.00,1,'parallel.?bar dip|parallel bar dips','Stable dip foundation.'),
+  ('ringdips',1.00,2,'ring support hold','Static support on unstable rings.'),
+  ('ringdips',2.00,3,'(ring.*turn.?out support|rto support)','Externally rotated ring support.'),
+  ('ringdips',3.00,4,'(ring dip negative|negative ring dip)','Controlled eccentric ring dip.'),
+  ('ringdips',4.00,5,'^ring dips?$|^ring dip$','Full repetition on rings.'),
+  ('ringdips',5.00,6,'(ring rto dip|ring dips turned out|turned.?out ring dip)','Ring dip with external rotation.'),
+  ('ringdips',6.00,7,'weighted ring dip','Ring dip with added external load.'),
+
+  ('muscleup',0.00,1,'explosive pull.?up','Explosive vertical pull foundation.'),
+  ('muscleup',1.00,2,'chest.?to.?bar pull.?up','High strict pull before the turnover.'),
+  ('muscleup',2.00,3,'(false.?grip hang.*pull|false.?grip pull.?up)','False-grip pull strength.'),
+  ('muscleup',3.00,4,'(transition negative|negative muscle.?up)','Controlled transition eccentric.'),
+  ('muscleup',4.00,5,'(low.?bar.*muscle.?up|jumping muscle.?up|assisted muscle.?up transition)','Assisted turnover practice.'),
+  ('muscleup',5.00,6,'^bar muscle.?up$','Full bar muscle-up.'),
+  ('muscleup',6.00,7,'strict bar muscle.?up','Strict bar muscle-up without momentum.'),
+
+  ('ringmuscleup',0.00,1,'(ring support hold|ring turn.?out support)','Stable top support on rings.'),
+  ('ringmuscleup',1.00,2,'false.?grip ring row','Horizontal false-grip pulling.'),
+  ('ringmuscleup',2.00,3,'false.?grip ring pull.?up','Vertical false-grip pulling.'),
+  ('ringmuscleup',3.00,4,'^ring dips?$|^ring dip$','Ring dip strength for the turnover finish.'),
+  ('ringmuscleup',4.00,5,'(ring transition negative|negative ring muscle.?up)','Controlled ring-transition eccentric.'),
+  ('ringmuscleup',5.00,6,'(banded|jumping|assisted).*ring muscle.?up|low.?ring muscle.?up|^ring muscle.?up$','Assisted or controlled ring transition.'),
+  ('ringmuscleup',6.00,7,'^strict ring muscle.?up$','Full strict ring muscle-up.'),
+
+  ('frontlever',0.00,1,'tuck front lever','Compact front-lever hold.'),
+  ('frontlever',1.00,2,'advanced tuck front lever','Longer front-lever tuck.'),
+  ('frontlever',2.00,3,'one.?leg front lever','Single extended leg.'),
+  ('frontlever',3.00,4,'straddle front lever','Straddle front-lever position.'),
+  ('frontlever',4.00,5,'half.?lay front lever','Nearly straight front-lever body line.'),
+  ('frontlever',5.00,6,'full front lever','Full front-lever position.'),
+  ('frontlever',6.00,7,'one.?arm.*front lever','Unilateral front-lever variation.'),
+
+  ('backlever',0.00,1,'(skin the cat|german hang preparation)','Shoulder-extension entry and controlled inversion.'),
+  ('backlever',1.00,2,'german hang','Supported German-hang position.'),
+  ('backlever',2.00,3,'tuck back lever','Compact back-lever position.'),
+  ('backlever',3.00,4,'advanced tuck back lever','Longer back-lever tuck.'),
+  ('backlever',4.00,5,'(half.?lay|one.?leg) back lever','Partially extended back-lever position.'),
+  ('backlever',5.00,6,'straddle back lever','Straddle back-lever position.'),
+  ('backlever',6.00,7,'full back lever','Full back-lever position.'),
+  ('backlever',7.00,8,'one.?arm.*back lever','Unilateral back-lever variation.'),
+
+  ('onearm',0.00,1,'weighted pull.?up','Weighted strict pulling base.'),
+  ('onearm',1.00,2,'archer pull.?up','Asymmetric assisted pulling.'),
+  ('onearm',2.00,3,'typewriter pull.?up','Side-to-side unilateral pull.'),
+  ('onearm',3.00,4,'(assisted one.?arm pull.?up|one.?arm pull.?up.*(band|assisted))','Assisted one-arm pulling.'),
+  ('onearm',4.00,5,'one.?arm pull.?up negative','Unilateral eccentric pull.'),
+  ('onearm',5.00,6,'^one.?arm pull.?up$','Full one-arm pull-up.'),
+
+  ('handstand',0.00,1,'(wrist prep.*wall plank|wall plank|wrist warm.?up)','Wrist and shoulder preparation with a wall support base.'),
+  ('handstand',1.00,2,'(wall handstand|chest.?to.?wall handstand|back.?to.?wall handstand)','Wall-supported inverted line.'),
+  ('handstand',2.00,3,'(handstand kick.?up|kick.?up to wall)','Controlled entry to the wall.'),
+  ('handstand',3.00,4,'(heel.?pull|toe.?pull|wall shoulder tap)','Brief balance away from wall support.'),
+  ('handstand',4.00,5,'(freestanding handstand|freestanding balance)','Unsupported handstand balance.'),
+  ('handstand',5.00,6,'(handstand walking|handstand walk|handstand turns)','Dynamic freestanding handstand control.'),
+
+  ('humanflag',0.00,1,'(support press hold|side hang|vertical pole grip)','Grip and support foundation for the flag.'),
+  ('humanflag',1.00,2,'vertical flag','Vertical body-line flag position.'),
+  ('humanflag',2.00,3,'chamber hold','Compact chambered flag position.'),
+  ('humanflag',3.00,4,'tuck human flag','Tucked horizontal flag.'),
+  ('humanflag',3.50,5,'one.?leg human flag','Partially extended human flag.'),
+  ('humanflag',4.00,6,'straddle human flag','Straddle human flag.'),
+  ('humanflag',5.00,7,'full human flag','Full human flag position.'),
+  ('humanflag',5.50,8,'(human flag negative|human flag pull)','Dynamic flag strength beyond static support.'),
+
+  ('lsit',0.00,1,'(foot.?supported l.?sit|parallel bar support hold)','Supported straight-arm compression base.'),
+  ('lsit',1.00,2,'tuck l.?sit','Tucked L-sit.'),
+  ('lsit',1.50,3,'l.?sit \(tuck to full\)','Transition from tuck toward the extended L position.'),
+  ('lsit',2.00,4,'one.?leg l.?sit','One-leg extension.'),
+  ('lsit',3.00,5,'(full l.?sit|floor l.?sit|parallel bar l.?sit|l.?sit on parallettes|ring l.?sit)( hold)?$','Full L-sit position.'),
+  ('lsit',3.50,6,'advanced l.?sit','Advanced compression beyond the full L-sit.'),
+  ('lsit',4.00,7,'(l.?sit to v.?sit raise|l.?sit pull.?up)','Dynamic compression and pulling from L-sit.'),
+  ('lsit',5.00,8,'v.?sit','V-sit position.'),
+  ('lsit',5.50,9,'manna progression','Advanced straight-arm compression balance.'),
+
+  ('dragonflag',0.00,1,'(hollow body hold|hollow body rock)','Hollow-body trunk control.'),
+  ('dragonflag',1.00,2,'(negative dragon flag|tuck dragon flag negative)','Controlled dragon-flag eccentric.'),
+  ('dragonflag',2.00,3,'^tuck dragon flag$','Tucked dragon-flag hold or repetition.'),
+  ('dragonflag',3.00,4,'straddle dragon flag','Straddle lever variation.'),
+  ('dragonflag',4.00,5,'single.?leg dragon flag','One-leg extended lever.'),
+  ('dragonflag',5.00,6,'^(full )?dragon flag$|^full dragon flag$','Full dragon-flag variation.'),
+
+  ('pistol',0.00,1,'(^box pistol squat$|^assisted pistol squat$|box squat.*assisted)','Assisted single-leg squat entry.'),
+  ('pistol',1.00,2,'deep squat hold','Deep squat mobility and strength foundation.'),
+  ('pistol',2.00,3,'elevated pistol','Assisted pistol range.'),
+  ('pistol',3.00,4,'rolling pistol','Controlled floor transition toward a pistol.'),
+  ('pistol',4.00,5,'(band|trx).*(assisted )?pistol|assisted pistol.*(band|trx)','Band or suspension-assisted pistol.'),
+  ('pistol',4.50,6,'negative pistol squat','Controlled single-leg eccentric toward a full pistol.'),
+  ('pistol',5.00,7,'^pistol squat$','Full pistol squat.')
+), matched_ranks as (
+  select distinct on (exercise.id, ranked.skill_id)
+    exercise.id as exercise_id, ranked.skill_id, ranked.progression_level, ranked.rationale
+  from public.exercise_catalog exercise
+  join ranked_patterns ranked on lower(exercise.name) ~ ranked.name_pattern
+  order by exercise.id, ranked.skill_id, ranked.priority
+)
+insert into public.exercise_skill_profiles as current_profile
+  (exercise_id, skill_id, role, confidence, progression_level, rationale)
+select exercise_id, skill_id, 'progression', 0.990, progression_level, rationale
+from matched_ranks
+on conflict (exercise_id, skill_id) do update set
+  role = excluded.role,
+  confidence = greatest(current_profile.confidence, excluded.confidence),
+  progression_level = excluded.progression_level,
+  rationale = excluded.rationale;
+
+-- Publish newly propagated progression reasons to exercise detail pages.
+insert into public.exercise_catalog_skills(exercise_id, skill_id, relationship_type)
+select profile.exercise_id, profile.skill_id, 'supporting'
+from public.exercise_skill_profiles profile
+on conflict (exercise_id, skill_id, relationship_type) do nothing;
+
+update public.exercise_catalog exercise set
+  skill_tags = coalesce((
+    select array_agg(profile.skill_id order by (profile.role = 'progression') desc, profile.confidence desc, profile.skill_id)
+    from public.exercise_skill_profiles profile where profile.exercise_id = exercise.id
+  ), '{}'::text[]),
+  skill_tag = (
+    select profile.skill_id from public.exercise_skill_profiles profile
+    where profile.exercise_id = exercise.id
+    order by (profile.role = 'progression') desc, profile.confidence desc, profile.skill_id
+    limit 1
+  );
+
+-- Rebuild previously synced workout history in small application batches.
+update public.workout_logs set skill_synced_at = null where skill_synced_at is not null;
+
 do $$
-declare
-  session_row record;
+declare catalog_count integer; profiled_count integer; pair_count integer; ranked_count integer;
 begin
-  for session_row in
-    select user_id, id from public.workout_logs order by date, started_at, id
-  loop
-    perform public.sync_workout_skill_progress(session_row.user_id, session_row.id);
-  end loop;
-end;
-$$;
+  select count(*) into catalog_count from public.exercise_catalog;
+  select count(distinct exercise_id) into profiled_count from public.exercise_skill_profiles;
+  select count(*) into pair_count from public.exercise_skill_profiles;
+  select count(*) into ranked_count from public.exercise_skill_profiles where progression_level is not null;
+  raise notice 'Skill relationships applied to % of % catalog exercises, with % ranked progression variations across % exercise-skill pairs.', profiled_count, catalog_count, ranked_count, pair_count;
+end $$;

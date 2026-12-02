@@ -24,6 +24,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const get = <T>(p: string) => req<T>(p)
+const getWithSkillHistorySync = async <T>(path: string): Promise<T> => {
+  let result = await get<any>(path)
+  // Each request syncs at most ten older sessions to avoid database statement
+  // timeouts; repeat until this user's history has been fully reconciled.
+  while (result?.skillSyncPending) result = await get<any>(path)
+  return result as T
+}
 const put = <T>(p: string, body: unknown) => req<T>(p, { method: 'PUT', body: JSON.stringify(body) })
 const post = <T>(p: string, body?: unknown) => req<T>(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined })
 const del = <T>(p: string) => req<T>(p, { method: 'DELETE' })
@@ -36,7 +43,7 @@ export const api = {
 
   // reference data + whole-state bootstrap + onboarding
   catalog: () => get<any>('/api/catalog'),
-  bootstrap: () => get<any>('/api/bootstrap'),
+  bootstrap: () => getWithSkillHistorySync<any>('/api/bootstrap'),
   provision: () => post<{ ok: true }>('/api/bootstrap'),
   // Wipe all progress and restore fresh defaults (keeps the account/profile).
   resetAll: () => post<{ ok: true }>('/api/reset'),
@@ -81,7 +88,7 @@ export const api = {
     put('/api/day-completions', { date, exerciseIds }),
 
   // skills / metrics
-  getSkills: () => get<any>('/api/skills'),
+  getSkills: () => getWithSkillHistorySync<any>('/api/skills'),
   saveSkills: (skills: unknown) => put('/api/skills', { skills }),
   getMetrics: () => get<any>('/api/metrics'),
   ensureMetricDef: (def: { id: string; label: string; unit?: string; category?: string; higherIsBetter?: boolean }) =>

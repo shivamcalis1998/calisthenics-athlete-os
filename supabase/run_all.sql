@@ -46,3 +46,4 @@
 \i supabase/seed/06_plan_template.sql
 \i supabase/seed/07_plan_sections.sql
 \i supabase/seed/08_exercise_library.sql
+\i supabase/seed/09_exercise_skill_intelligence.sql

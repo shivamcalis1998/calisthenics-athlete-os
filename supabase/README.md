@@ -13,6 +13,7 @@ supabase/
   seed/        catalog data (the old src/data/*.ts, as rows)
   run_all.sql  applies schema/* then seed/* in order (psql only)
   all_in_one.sql combined SQL for the Supabase dashboard SQL editor
+  all_in_one_part_1.sql … part_12.sql same bundle split for SQL Editor timeouts
   README.md    this file
   schema.sql   DEPRECATED legacy single-blob schema (kept for reference)
 ```
@@ -24,9 +25,11 @@ supabase/
 psql "$SUPABASE_DB_URL" -f supabase/run_all.sql
 ```
 
-**Option B — Supabase dashboard SQL editor** (no `\i` support): open each file
-and run it, in this order — schemas `00 … 18`, `20 … 26`, then `19_grants.sql`
-(grants must follow every table creation), then seeds `01 … 08`.
+**Option B — Supabase dashboard SQL editor** (no `\i` support): run
+`all_in_one.sql`. If the editor times out on the full bundle, run
+`all_in_one_part_1.sql` through `all_in_one_part_12.sql` as separate queries in
+that order. The first phases are deliberately small to isolate any slow SQL;
+the parts contain the same schema and seeds as the full bundle.
 
 Everything is idempotent (`create … if not exists`, `drop policy if exists`,
 seed `on conflict do update`), so re-running is safe.
@@ -38,6 +41,14 @@ categories. Progression edges are directional (easier to harder) and protected
 by a database trigger against cycles. Exercise-to-skill links point to the
 existing `skill_catalog`. Each imported entry also receives a numbered,
 variation-aware form guide and common mistakes to avoid.
+
+Seed `09_exercise_skill_intelligence.sql` profiles the full catalog into
+skill-specific progression or supporting roles. Only direct variations get a
+rank within a skill; accessories contribute usage and history without
+completing ladder steps. Workout sync uses both directed exercise links and
+skill-specific ranks, then checks the saved set target before it advances a
+rung. The seed also repairs the L-sit and dragon-flag chains and queues old
+workouts for safe batched reconciliation.
 
 ## Schema files (`schema/`)
 
@@ -68,8 +79,12 @@ variation-aware form guide and common mistakes to avoid.
 | `23_exercise_library.sql` | exercise metadata, category links, skill links and typed exercise relationships |
 | `24_session_target_sets.sql` | preserve planned set counts in completed workout logs |
 | `25_usage_session_history.sql` | expose every session and logged set in User Usage history |
-| `26_intelligent_skill_sync.sql` | connect all catalog exercise relationships to skill usage and mapped ladder rungs; backfill existing workout sessions on install |
+| `26_intelligent_skill_sync.sql` | connect catalog exercises to skill usage and ladder rungs; create a resumable, batched sync for existing sessions |
 | `19_grants.sql` | role grants for every table and function; apply after all schema files |
+
+Schema 26 does not scan the full workout history inside the migration. After it
+is applied, opening the dashboard or Skills page reconciles the signed-in
+user's older sessions in batches of ten until the backlog is clear.
 
 Seed `07_plan_sections.sql` fills named sections in the weekly template;
 `08_exercise_library.sql` imports and verifies the supplied exercise library.

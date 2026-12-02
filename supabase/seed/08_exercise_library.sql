@@ -1264,7 +1264,7 @@ with pairs(source_name,target_name,relationship_type,notes) as (values
 ('Seated Leg Lift','Compression Pike Lift','progression','Increase active compression range.'),
 ('Compression Pike Lift','Straddle Compression','progression','Transfer compression strength to a straddle.'),
 ('Hollow Body Hold','Hollow Body Rock','progression','Add controlled movement without losing the hollow shape.'),
-('Tuck Dragon Flag','Negative Dragon Flag','progression','Lengthen the eccentric lever gradually.'),
+('Negative Dragon Flag','Tuck Dragon Flag','progression','Build the tucked dragon-flag movement after controlling the descent.'),
 ('Negative Dragon Flag','Full Dragon Flag','progression','Attempt full repetitions after controlled negatives.'),
 ('Assisted Squat','Bodyweight Squat','progression','Reduce assistance while keeping balance and depth.'),
 ('Bodyweight Squat','Deep Squat','progression','Build comfortable depth with control.'),

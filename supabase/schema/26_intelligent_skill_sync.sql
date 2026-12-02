@@ -2,7 +2,8 @@
 -- 26_intelligent_skill_sync.sql
 -- Link every catalog exercise to its skill relationships across every workout
 -- source. A mapped rung is completed only by meeting its set/reps/hold target;
--- easier rungs can also complete through explicit progression relationships.
+-- easier rungs can also complete through directed graph links or ranked
+-- skill-specific progression levels.
 -- ============================================================================
 
 alter table public.user_skill_steps
@@ -13,6 +14,28 @@ alter table public.user_skill_steps
 alter table public.skill_history
   add column if not exists source_session_id text,
   add column if not exists source_exercise_id text;
+
+-- Track historical sessions that still need reconciliation. The backfill is
+-- processed in small app requests instead of one long migration.
+alter table public.workout_logs
+  add column if not exists skill_synced_at timestamptz;
+
+create table if not exists public.exercise_skill_profiles (
+  exercise_id text not null references public.exercise_catalog(id) on delete cascade,
+  skill_id text not null references public.skill_catalog(id) on delete cascade,
+  role text not null check (role in ('progression','supporting','prerequisite','alternative')),
+  confidence numeric(4,3) not null check (confidence >= 0 and confidence <= 1),
+  progression_level numeric(5,2),
+  rationale text not null,
+  primary key (exercise_id, skill_id)
+);
+alter table public.exercise_skill_profiles
+  add column if not exists progression_level numeric(5,2);
+alter table public.exercise_skill_profiles enable row level security;
+drop policy if exists "exercise skill profiles read" on public.exercise_skill_profiles;
+create policy "exercise skill profiles read" on public.exercise_skill_profiles
+  for select to authenticated using (true);
+grant select on public.exercise_skill_profiles to authenticated;
 
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'user_skill_steps_exercise_fk') then
@@ -43,6 +66,9 @@ where skill.user_id = step.user_id and skill.skill_id = step.skill_id
 create unique index if not exists skill_history_session_exercise_uq
   on public.skill_history(user_id, skill_id, source_session_id, source_exercise_id)
   where source_session_id is not null and source_exercise_id is not null;
+create index if not exists workout_logs_skill_sync_pending_idx
+  on public.workout_logs(user_id, date, started_at, id)
+  where skill_synced_at is null;
 
 create table if not exists public.skill_step_exercise_aliases (
   skill_id text not null,
@@ -210,7 +236,29 @@ begin
   update public.user_skill_steps step
   set exercise_id = new.id
   where step.exercise_id is null
-    and public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label) = new.id;
+    and (
+      public.exercise_name_key(step.label) = public.exercise_name_key(new.name)
+      or public.exercise_name_tokens(step.label) = public.exercise_name_tokens(new.name)
+      or (
+        public.exercise_name_tokens(step.label) @> public.exercise_name_tokens(new.name)
+        and (
+          new.skill_tag = step.skill_id
+          or step.skill_id = any(coalesce(new.skill_tags, '{}'::text[]))
+          or exists (
+            select 1 from public.exercise_catalog_skills link
+            where link.exercise_id = new.id and link.skill_id = step.skill_id
+          )
+        )
+      )
+      or exists (
+        select 1 from public.skill_step_exercise_aliases alias
+        where alias.skill_id = step.skill_id and alias.step_index = step.step_index
+          and (
+            public.exercise_name_key(alias.exercise_name) = public.exercise_name_key(new.name)
+            or public.exercise_name_tokens(alias.exercise_name) @> public.exercise_name_tokens(new.name)
+          )
+      )
+    );
   return new;
 end;
 $$;
@@ -259,6 +307,11 @@ begin
   ) then
     raise exception 'workout session not found';
   end if;
+
+  -- Replace only the derived rows for this session so changed exercise links
+  -- cannot leave stale skill history behind during a reconciliation pass.
+  delete from public.skill_history
+  where user_id = target_user and source_session_id = target_log;
 
   with recursive
   session_exercises as (
@@ -364,7 +417,7 @@ begin
     select distinct se.id as logged_exercise_id, se.user_id, se.log_id, se.name, se.metric,
       link.skill_id, stats.logged_set_count, stats.done_set_count, stats.actuals,
       (qualified.logged_exercise_id is not null) as target_met,
-      se.catalog_id
+      se.catalog_id, se.required_sets, se.required_reps, se.required_hold
     from session_exercises se
     join related_skill_links link on link.logged_exercise_id = se.id
     join public.user_skills skill on skill.user_id = target_user and skill.skill_id = link.skill_id
@@ -374,9 +427,18 @@ begin
   ),
   step_exercises as (
     select step.user_id, step.skill_id, step.step_index, step.label,
-      coalesce(step.exercise_id, public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label)) as exercise_id,
+      resolved.exercise_id,
+      coalesce(step_profile.progression_level,
+        case when step.skill_id in ('planche','pseudoplanche','ninety','hspu','ringdips','muscleup','ringmuscleup',
+          'frontlever','backlever','onearm','handstand','humanflag','lsit','dragonflag','pistol')
+          then step.step_index::numeric end) as progression_level,
       public.exercise_name_key(step.label) as label_key
     from public.user_skill_steps step
+    left join lateral (
+      select coalesce(step.exercise_id, public.resolve_skill_step_exercise(step.skill_id, step.step_index, step.label)) as exercise_id
+    ) resolved on true
+    left join public.exercise_skill_profiles step_profile
+      on step_profile.exercise_id = resolved.exercise_id and step_profile.skill_id = step.skill_id
     where step.user_id = target_user
   ),
   harder_edges(easier_id, harder_id) as (
@@ -388,29 +450,43 @@ begin
     from public.exercise_relationships rel
     where rel.relationship_type in ('easier_variation','regression')
   ),
-  step_reach(skill_id, step_index, exercise_id, label_key) as (
-    select skill_id, step_index, exercise_id, label_key
-    from step_exercises where exercise_id is not null
+  step_reach(skill_id, step_index, exercise_id, progression_level, label_key) as (
+    select skill_id, step_index, exercise_id, progression_level, label_key
+    from step_exercises
     union
-    select reach.skill_id, reach.step_index, edge.harder_id, reach.label_key
+    select reach.skill_id, reach.step_index, edge.harder_id, reach.progression_level, reach.label_key
     from step_reach reach
     join harder_edges edge on edge.easier_id = reach.exercise_id
   ),
-  step_hits as (
-    select distinct q.logged_exercise_id, a.skill_id, reach.step_index, step.label
-    from qualified_exercises q
-    join activity a on a.logged_exercise_id = q.logged_exercise_id
+  step_matches as (
+    select distinct a.logged_exercise_id, a.skill_id, reach.step_index, step.label
+    from activity a
+    join session_exercises se on se.id = a.logged_exercise_id
     join step_reach reach on reach.skill_id = a.skill_id
       and (
-        reach.exercise_id = q.catalog_id
-        or reach.label_key = public.exercise_name_key(q.name)
+        reach.exercise_id = se.catalog_id
+        or reach.label_key = public.exercise_name_key(se.name)
         or exists (
           select 1 from public.skill_step_exercise_aliases alias
           where alias.skill_id = reach.skill_id and alias.step_index = reach.step_index
-            and public.exercise_name_tokens(alias.exercise_name) = public.exercise_name_tokens(q.name)
+            and public.exercise_name_tokens(alias.exercise_name) = public.exercise_name_tokens(se.name)
+        )
+        or exists (
+          select 1 from public.exercise_skill_profiles performed_profile
+          where performed_profile.exercise_id = se.catalog_id
+            and performed_profile.skill_id = reach.skill_id
+            and performed_profile.role = 'progression'
+            and performed_profile.progression_level is not null
+            and reach.progression_level is not null
+            and performed_profile.progression_level >= reach.progression_level
         )
       )
     join step_exercises step on step.skill_id = reach.skill_id and step.step_index = reach.step_index
+  ),
+  step_hits as (
+    select distinct step_match.logged_exercise_id, step_match.skill_id, step_match.step_index, step_match.label
+    from step_matches step_match
+    join qualified_exercises q on q.logged_exercise_id = step_match.logged_exercise_id
   ),
   step_sources as (
     select distinct on (skill_id, step_index) skill_id, step_index, logged_exercise_id
@@ -461,10 +537,17 @@ begin
     returning us.skill_id, us.name, us.cur_step as new_cur
   ),
   history_written as (
-    insert into public.skill_history(user_id, skill_id, date, text, source_session_id, source_exercise_id)
+    insert into public.skill_history as current_history(user_id, skill_id, date, text, source_session_id, source_exercise_id)
     select target_user, activity.skill_id, wl.date,
       activity.name || ': ' || coalesce(activity.actuals, 'sets logged') ||
       case when hits.step_index is not null then ' — progression rung completed: ' || coalesce(hits.labels, 'step ' || (hits.step_index + 1)::text)
+           when ladder.labels is not null then ' — ladder step exercise (' || ladder.labels || '); target not met ('
+             || activity.done_set_count::text || '/' || activity.required_sets::text || ' sets'
+             || case when activity.metric in ('hold','duration') and activity.required_hold > 0
+                  then ', at least ' || activity.required_hold::text || ' sec per set'
+                  when activity.metric = 'reps' and activity.required_reps > 0
+                  then ', at least ' || activity.required_reps::text || ' reps per set'
+                  else '' end || ')'
            when activity.target_met then ' — target met; supporting exercise logged, ladder unchanged'
            else ' — supporting skill practice logged, ladder unchanged' end,
       target_log, activity.logged_exercise_id
@@ -476,9 +559,15 @@ begin
       from step_hits hit
       where hit.logged_exercise_id = activity.logged_exercise_id and hit.skill_id = activity.skill_id
     ) hits on true
+    left join lateral (
+      select string_agg(distinct step_match.label, ', ' order by step_match.label) as labels
+      from step_matches step_match
+      where step_match.logged_exercise_id = activity.logged_exercise_id and step_match.skill_id = activity.skill_id
+    ) ladder on true
     on conflict (user_id, skill_id, source_session_id, source_exercise_id)
       where source_session_id is not null and source_exercise_id is not null
-    do nothing
+    do update set date = excluded.date, text = excluded.text
+      where current_history.text is distinct from excluded.text
     returning skill_id
   ),
   advance_messages as (
@@ -497,7 +586,48 @@ begin
     'exerciseSkillEntries', (select count(*) from history_written)
   ) into result;
 
+  update public.workout_logs
+  set skill_synced_at = now()
+  where user_id = target_user and id = target_log;
+
   return coalesce(result, '{"advances":[],"skillsUpdated":0,"exerciseSkillEntries":0}'::jsonb);
+end;
+$$;
+
+create or replace function public.sync_pending_workout_skill_progress(
+  target_user uuid, batch_size integer default 10
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  session_row record;
+  processed integer := 0;
+  has_more boolean;
+begin
+  if auth.uid() is not null and auth.uid() <> target_user then
+    raise exception 'not authorized to sync another user''s workouts';
+  end if;
+
+  for session_row in
+    select id
+    from public.workout_logs
+    where user_id = target_user and skill_synced_at is null
+    order by date, started_at, id
+    limit greatest(1, least(coalesce(batch_size, 10), 10))
+  loop
+    perform public.sync_workout_skill_progress(target_user, session_row.id);
+    processed := processed + 1;
+  end loop;
+
+  select exists (
+    select 1 from public.workout_logs
+    where user_id = target_user and skill_synced_at is null
+  ) into has_more;
+
+  return jsonb_build_object('processed', processed, 'hasMore', has_more);
 end;
 $$;
 
@@ -505,18 +635,5 @@ revoke all on function public.resolve_skill_step_exercise(text, integer, text) f
 grant execute on function public.resolve_skill_step_exercise(text, integer, text) to authenticated;
 revoke all on function public.sync_workout_skill_progress(uuid, text) from public, anon;
 grant execute on function public.sync_workout_skill_progress(uuid, text) to authenticated;
-
--- Existing sessions must be reconciled too: older sessions were stored before
--- the sync RPC existed. Ordering oldest-to-newest leaves each skill PR aligned
--- with the most recent logged performance; source IDs make this rerunnable.
-do $$
-declare
-  session_row record;
-begin
-  for session_row in
-    select user_id, id from public.workout_logs order by date, started_at, id
-  loop
-    perform public.sync_workout_skill_progress(session_row.user_id, session_row.id);
-  end loop;
-end;
-$$;
+revoke all on function public.sync_pending_workout_skill_progress(uuid, integer) from public, anon;
+grant execute on function public.sync_pending_workout_skill_progress(uuid, integer) to authenticated;

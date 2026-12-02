@@ -103,16 +103,24 @@ insert into public.plan_template_exercises
   ('pt-d09-04','day-09',4,'Ring support + dips','reps',3,'5-8',null,120,null,'ringdips'),
   ('pt-d09-05','day-09',5,'Pull-ups or rows','reps',3,'5-10',null,120,null,null),
   ('pt-d09-06','day-09',6,'L-sit (tuck to full)','hold',3,null,'10-20',90,null,'lsit'),
-  ('pt-d09-07','day-09',7,'Dragon flag negatives','reps',3,'3-5',null,90,null,'dragonflag');
+  ('pt-d09-07','day-09',7,'Dragon flag negatives','reps',3,'3-5',null,90,null,'dragonflag')
+on conflict (id) do update set
+  day_key = excluded.day_key, sort = excluded.sort, name = excluded.name,
+  metric = excluded.metric, sets = excluded.sets, reps = excluded.reps,
+  hold_seconds = excluded.hold_seconds, rest_seconds = excluded.rest_seconds,
+  notes = excluded.notes, skill_tag = excluded.skill_tag;
   -- Day 10 — Rest (no exercises)
 
 -- Derive a de-duplicated exercise library from the plan (stable hash ids).
-insert into public.exercise_catalog
+insert into public.exercise_catalog as catalog
   (id, name, metric, default_sets, default_reps, default_hold, rest_seconds, notes, skill_tag, sort)
-select distinct on (lower(name))
-  'exc-' || substr(md5(lower(name)), 1, 12),
-  name, metric, sets, reps, hold_seconds, rest_seconds, notes, skill_tag, sort
-from public.plan_template_exercises
-order by lower(name), sort
+select distinct on (lower(plan.name))
+  'exc-' || substr(md5(lower(plan.name)), 1, 12),
+  plan.name, plan.metric, plan.sets, plan.reps, plan.hold_seconds, plan.rest_seconds, plan.notes, plan.skill_tag, plan.sort
+from public.plan_template_exercises as plan
+where true
+order by lower(plan.name), plan.sort
 on conflict (id) do update set
-  name = excluded.name, metric = excluded.metric, skill_tag = excluded.skill_tag;
+  metric = excluded.metric, skill_tag = excluded.skill_tag
+where catalog.metric is distinct from excluded.metric
+   or catalog.skill_tag is distinct from excluded.skill_tag;

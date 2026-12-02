@@ -32,6 +32,7 @@ export async function GET() {
       exerciseCategoryLinks,
       exerciseRelationships,
       exerciseSkillLinks,
+      exerciseSkillProfiles,
       userSkillSteps,
       userSkills,
     ] = await Promise.all([
@@ -51,6 +52,7 @@ export async function GET() {
       supabase.from('exercise_catalog_categories').select('*').order('sort_index'),
       supabase.from('exercise_relationships').select('*'),
       supabase.from('exercise_catalog_skills').select('*'),
+      supabase.from('exercise_skill_profiles').select('exercise_id,skill_id,role,confidence,progression_level,rationale'),
       supabase.from('user_skill_steps').select('skill_id,exercise_id').not('exercise_id', 'is', null),
       supabase.from('user_skills').select('skill_id,name'),
     ])
@@ -62,6 +64,7 @@ export async function GET() {
     const categoryLinks = optionalRows(exerciseCategoryLinks)
     const relationshipRows = optionalRows(exerciseRelationships)
     const exerciseSkillRows = optionalRows(exerciseSkillLinks)
+    const exerciseSkillProfileRows = optionalRows(exerciseSkillProfiles) as { exercise_id: string; skill_id: string; role: string; confidence: number; progression_level: number | null; rationale: string }[]
     const userStepRows = optionalRows(userSkillSteps)
     const userSkillRows = optionalRows(userSkills)
     const skillNameById = new Map((skillRows as { id: string; name?: string }[]).map((s) => [s.id, s.name ?? s.id]))
@@ -70,6 +73,7 @@ export async function GET() {
     const categoryNameById = new Map((categoryRows as { id: string; name: string }[]).map((c) => [c.id, c.name]))
     const exerciseNameById = new Map(exerciseRows.map((e) => [e.id, e]))
     const skillsByExercise = new Map<string, Map<string, string>>()
+    const profileByExerciseSkill = new Map(exerciseSkillProfileRows.map((profile) => [`${profile.exercise_id}|${profile.skill_id}`, profile]))
     const addExerciseSkill = (exerciseId: string, skillId: string, relationshipType: string) => {
       if (!skillNameById.has(skillId)) return
       const linked = skillsByExercise.get(exerciseId) ?? new Map<string, string>()
@@ -136,7 +140,16 @@ export async function GET() {
           }]
         })
       const relatedSkills = [...(skillsByExercise.get(exercise.id) ?? new Map<string, string>())]
-        .map(([skillId, relationshipType]) => ({ id: skillId, name: skillNameById.get(skillId) ?? skillId, relationship_type: relationshipType }))
+        .map(([skillId, relationshipType]) => {
+          const profile = profileByExerciseSkill.get(`${exercise.id}|${skillId}`)
+          return {
+            id: skillId, name: skillNameById.get(skillId) ?? skillId,
+            relationship_type: profile?.role === 'progression' && relationshipType === 'supporting' ? 'progression_related' : relationshipType,
+            confidence: profile ? Number(profile.confidence) : undefined,
+            progression_level: profile?.progression_level == null ? null : Number(profile.progression_level),
+            rationale: profile?.rationale,
+          }
+        })
       return { ...exercise, categories: categories.length ? categories : [exercise.category ?? 'General'], related_exercises: relatedExercises, related_skills: relatedSkills }
     })
     const skillsWithSteps = skillRows.map((s) => ({

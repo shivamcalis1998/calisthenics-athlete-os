@@ -3,11 +3,13 @@
 // PUT /api/skills { skills }  — replace the whole skills slice (array of Skill)
 // ============================================================================
 import { withUser, json, readJson, must } from '@/lib/api/http'
+import { syncPendingSkillHistory } from '@/lib/api/skill-sync'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
+    const sync = await syncPendingSkillHistory(supabase, userId)
     const [skills, steps, hist] = await Promise.all([
       supabase.from('user_skills').select('*').eq('user_id', userId),
       supabase.from('user_skill_steps').select('*').eq('user_id', userId).order('skill_id').order('step_index'),
@@ -16,6 +18,8 @@ export async function GET() {
     const st = must(steps) as any[]
     const h = must(hist) as any[]
     return json({
+      skillSyncPending: sync.pending,
+      skillSyncWarning: sync.warning,
       skills: (must(skills) as any[]).map((s) => ({
         id: s.skill_id, name: s.name, vis: s.vis, pct: s.pct, cur: s.cur_step, pr: s.pr, note: s.note,
         steps: st.filter((x) => x.skill_id === s.skill_id).map((x) => x.label),

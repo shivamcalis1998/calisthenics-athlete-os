@@ -24,6 +24,45 @@ import type { WorkoutLog } from '@/store/types'
 interface SkillHist { d: string; t: string; sourceSessionId?: string; sourceExerciseId?: string }
 interface Skill { id: string; name: string; vis?: string; pct: number; cur: number; pr: string; note: string; steps: string[]; stepExerciseIds?: (string | null)[]; completedSteps?: boolean[]; hist: SkillHist[] }
 const exerciseKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '')
+const firstTargetNumber = (value?: string | number | null) => Number(String(value ?? '').match(/[0-9]+/)?.[0] ?? 0)
+
+function progressionEdges(exercises: ExerciseLibraryItem[]) {
+  const edges = new Map<string, Set<string>>()
+  const add = (easierId: string, harderId: string) => {
+    if (!easierId || !harderId || easierId === harderId) return
+    const harder = edges.get(easierId) ?? new Set<string>()
+    harder.add(harderId)
+    edges.set(easierId, harder)
+  }
+  const canonical = new Set(['progression', 'harder_variation', 'prerequisite'])
+  const inverse = new Set(['easier_variation', 'regression'])
+  for (const exercise of exercises) for (const relation of exercise.related_exercises ?? []) {
+    if (canonical.has(relation.relationship_type)) {
+      if (relation.direction === 'outgoing') add(exercise.id, relation.id)
+      else add(relation.id, exercise.id)
+    } else if (inverse.has(relation.relationship_type)) {
+      if (relation.direction === 'outgoing') add(relation.id, exercise.id)
+      else add(exercise.id, relation.id)
+    }
+  }
+  return edges
+}
+
+function progressionPath(edges: Map<string, Set<string>>, easierId: string, harderId: string): string[] | null {
+  if (easierId === harderId) return [easierId]
+  const queue = [[easierId]]
+  const visited = new Set([easierId])
+  while (queue.length) {
+    const path = queue.shift()!
+    for (const next of edges.get(path[path.length - 1]) ?? []) {
+      if (next === harderId) return [...path, next]
+      if (visited.has(next)) continue
+      visited.add(next)
+      queue.push([...path, next])
+    }
+  }
+  return null
+}
 
 export default function SkillDetail() {
   const { id } = useParams<{ id: string }>()
@@ -76,6 +115,63 @@ export default function SkillDetail() {
       lastDate: matches.map((match) => match.date).sort().slice(-1)[0] ?? null,
     }
   }).sort((a, b) => b.sessions - a.sessions || a.exercise.name.localeCompare(b.exercise.name)), [skillExercises, sessionLogs])
+  const rungAttempts = useMemo(() => {
+    if (!skill) return []
+    const planExercises = planDays.flatMap(flattenExercises)
+    const harderEdges = progressionEdges(catalogExercises)
+    return skill.steps.map((step, index) => {
+      const stepExerciseId = skill.stepExerciseIds?.[index]
+      const stepExercise = catalogExercises.find((exercise) => exercise.id === stepExerciseId)
+        ?? catalogExercises.find((exercise) => exerciseKey(exercise.name) === exerciseKey(step))
+      const candidates = sessionLogs.flatMap((log) => log.exercises.flatMap((logged) => {
+        if (logged.skipped || !logged.sets.some((set) => set.done)) return []
+        const performedExercise = catalogExercises.find((exercise) => exercise.id === logged.exerciseId)
+          ?? catalogExercises.find((exercise) => exerciseKey(exercise.name) === exerciseKey(logged.name))
+        const path = stepExercise && performedExercise
+          ? progressionPath(harderEdges, stepExercise.id, performedExercise.id)
+          : null
+        const stepLevel = stepExercise?.related_skills?.find((related) => related.id === id)?.progression_level
+          ?? (['planche', 'pseudoplanche', 'ninety', 'hspu', 'ringdips', 'muscleup', 'ringmuscleup', 'frontlever', 'backlever', 'onearm', 'handstand', 'humanflag', 'lsit', 'dragonflag', 'pistol'].includes(id) ? index : null)
+        const performedLevel = performedExercise?.related_skills?.find((related) => related.id === id)?.progression_level
+        const levelMatch = stepLevel != null && performedLevel != null && performedLevel >= stepLevel
+        const directMatch = Boolean(stepExercise && (logged.exerciseId === stepExercise.id || performedExercise?.id === stepExercise.id))
+          || (!stepExerciseId && exerciseKey(logged.name) === exerciseKey(step))
+        if (!directMatch && !path && !levelMatch) return []
+        return [{ log, logged, performedExercise, path, levelMatch: !directMatch && !path && levelMatch }]
+      }))
+      candidates.sort((a, b) => (b.log.startedAt || b.log.date).localeCompare(a.log.startedAt || a.log.date))
+      const latest = candidates[0]
+      if (!latest) return null
+
+      const { log, logged: logExercise, performedExercise, path, levelMatch } = latest
+      const planExercise = planExercises.find((item) => item.id === logExercise.exerciseId || exerciseKey(item.name) === exerciseKey(logExercise.name))
+      const catalogExercise = performedExercise
+      const requiredSets = logExercise.targetSets ?? planExercise?.sets ?? catalogExercise?.default_sets ?? 1
+      const metric = logExercise.metric ?? catalogExercise?.metric
+      const isHold = metric === 'hold' || metric === 'duration'
+      const target = isHold
+        ? logExercise.targetHold ?? planExercise?.holdSeconds ?? catalogExercise?.default_hold
+        : logExercise.targetReps ?? planExercise?.reps ?? catalogExercise?.default_reps
+      const requiredDose = firstTargetNumber(target)
+      const doneSets = logExercise.sets.filter((set) => set.done)
+      const qualifyingSets = doneSets.filter((set) => {
+        const amount = isHold ? set.holdSeconds ?? 0 : set.reps ?? 0
+        return requiredDose > 0 && amount >= requiredDose
+      }).length
+      const targetMet = requiredDose > 0 && requiredSets != null && qualifyingSets >= requiredSets
+      const actuals = doneSets.map((set) => isHold ? `${set.holdSeconds ?? 0}s` : `${set.reps ?? 0} reps`).join(' · ')
+      const targetLabel = requiredDose > 0 && requiredSets != null
+        ? `${requiredSets} × ≥${requiredDose}${isHold ? ' sec' : ' reps'} per set`
+        : 'target details unavailable'
+      const remaining = requiredSets != null && requiredDose > 0 ? Math.max(0, requiredSets - qualifyingSets) : null
+      const pathNames = path?.map((exerciseId) => catalogExercises.find((exercise) => exercise.id === exerciseId)?.name ?? exerciseId) ?? []
+      return {
+        date: log.date, log, exerciseName: logExercise.name, actuals, pathNames, levelMatch,
+        targetMet, targetLabel,
+        qualifyingSets, requiredSets, remaining,
+      }
+    })
+  }, [skill, planDays, catalogExercises, sessionLogs])
 
   const scheduleSave = (arr: Skill[]) => {
     if (timer.current) clearTimeout(timer.current)
@@ -227,7 +323,7 @@ export default function SkillDetail() {
 
         {/* Progression ladder */}
         <Card className="p-5">
-          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, map an exercise, reorder or remove rungs' : 'Mapped workout exercises complete matching rungs automatically'} icon="ListOrdered" className="px-0 pt-0"
+          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, map an exercise, reorder or remove rungs' : 'Each rung shows your latest logged attempt against its workout target'} icon="ListOrdered" className="px-0 pt-0"
             action={<Button variant={editLadder ? 'primary' : 'ghost'} size="sm" icon={editLadder ? 'Check' : 'Pencil'} onClick={() => setEditLadder((v) => !v)}>{editLadder ? 'Done' : 'Edit'}</Button>} />
           <ol className="mt-4 space-y-1.5">
             {skill.steps.map((st, i) => (
@@ -264,6 +360,28 @@ export default function SkillDetail() {
                     {completedSteps[i] ? <Badge tone="lime">Complete</Badge> : i === cur ? <Badge tone="lime">Current</Badge> : null}
                   </div>
                 )}
+                {!editLadder && (() => {
+                  const attempt = rungAttempts[i]
+                  if (!attempt) return <p className="ml-10 mt-1 px-2 text-[11px] text-muted-soft">No logged exercise has matched this rung’s skill-specific progression path or rank yet. Supporting exercises still appear in Related exercise usage.</p>
+                  const progressText = attempt.targetMet
+                    ? completedSteps[i]
+                      ? 'This performance met the rung target; the rung is complete.'
+                      : 'This performance meets the rung target. Progress will update after session sync.'
+                      : attempt.remaining != null
+                        ? `${attempt.qualifyingSets}/${attempt.requiredSets} sets met the target. ${attempt.remaining} more qualifying ${attempt.remaining === 1 ? 'set' : 'sets'} needed (${attempt.targetLabel}).`
+                        : `Target for this attempt: ${attempt.targetLabel}.`
+                  return (
+                    <div className="ml-10 mt-1 rounded-lg border border-line/70 bg-ink-800/45 px-2.5 py-2 text-[11px]">
+                      <p className="text-muted"><span className="font-semibold text-white">Latest workout · {attempt.date}</span> · {attempt.exerciseName}{attempt.actuals ? ` · Did ${attempt.actuals}` : ''}</p>
+                      {attempt.pathNames.length > 1 && <p className="mt-0.5 text-muted-soft">Matched by progression: {attempt.pathNames.join(' → ')}</p>}
+                      {attempt.levelMatch && <p className="mt-0.5 text-muted-soft">Matched by skill level: this variation ranks at or above this ladder rung.</p>}
+                      <p className={`mt-0.5 ${attempt.targetMet ? 'text-lime' : 'text-amber-200'}`}>
+                        {completedSteps[i] && !attempt.targetMet ? `Latest attempt is below target; this rung was completed earlier. ${progressText}` : progressText}
+                      </p>
+                      {attempt.log && <Link to={`/history?session=${encodeURIComponent(attempt.log.id)}`} className="mt-1 inline-flex font-semibold text-lime hover:underline">View this workout</Link>}
+                    </div>
+                  )
+                })()}
               </li>
             ))}
           </ol>
@@ -328,7 +446,7 @@ export default function SkillDetail() {
                 <li key={i} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
                   <span className="shrink-0 text-xs text-muted-soft">{x.d}</span>
                   <span className="min-w-0 flex-1 text-white">{x.t}</span>
-                  {x.sourceSessionId && <Link to="/history" className="shrink-0 text-[11px] font-semibold text-lime hover:underline">View session</Link>}
+                  {x.sourceSessionId && <Link to={`/history?session=${encodeURIComponent(x.sourceSessionId)}`} className="shrink-0 text-[11px] font-semibold text-lime hover:underline">View session</Link>}
                 </li>
               ))}
             </ul>
@@ -369,7 +487,8 @@ export default function SkillDetail() {
         {exerciseUsage.length ? (
           <ul className="mt-3 divide-y divide-line">
             {exerciseUsage.map((usage) => {
-              const skillRelation = usage.exercise.related_skills?.find((item) => item.id === skill.id)?.relationship_type
+              const skillProfile = usage.exercise.related_skills?.find((item) => item.id === skill.id)
+              const skillRelation = skillProfile?.relationship_type
               const exerciseRelations = [...new Set((usage.exercise.related_exercises ?? []).map((item) => item.relationship_type.replace(/_/g, ' ')))]
               const relation = skillRelation && skillRelation !== 'related_skill' && skillRelation !== 'progression_step'
                 ? skillRelation.replace(/_/g, ' ')
@@ -383,6 +502,7 @@ export default function SkillDetail() {
                   <div className="min-w-0 flex-1">
                     <Link to={`/exercises/${encodeURIComponent(usage.exercise.id)}`} className="text-sm font-semibold text-white hover:text-lime">{usage.exercise.name}</Link>
                     <p className="mt-0.5 text-[10px] capitalize text-muted-soft">{relation}{usage.lastDate ? ` · last trained ${usage.lastDate}` : ' · not logged yet'}</p>
+                    {skillProfile?.rationale && <p className="mt-1 text-[10px] text-muted">{skillProfile.rationale}</p>}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone="muted">{usage.sessions} sessions</Badge>

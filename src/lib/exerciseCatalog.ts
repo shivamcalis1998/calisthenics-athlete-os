@@ -11,6 +11,9 @@ export interface ExerciseLibrarySkill {
   id: string
   name: string
   relationship_type: string
+  confidence?: number
+  progression_level?: number | null
+  rationale?: string
 }
 
 export interface ExerciseLibraryItem {

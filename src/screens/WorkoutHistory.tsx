@@ -10,6 +10,8 @@ import { HistorySkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
 import { formatDate, formatDuration } from '@/lib/utils'
+import { flattenExercises, type PlanDay } from '@/lib/plan'
+import type { ExerciseLibraryItem } from '@/lib/exerciseCatalog'
 import type { WorkoutLog } from '@/store/types'
 
 const localDateISO = () => {
@@ -22,10 +24,14 @@ const sessionDate = (log: WorkoutLog) => {
   if (Number.isNaN(date.getTime())) return log.date
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
+const exerciseKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '')
+const firstTargetNumber = (value?: string | number | null) => Number(String(value ?? '').match(/[0-9]+/)?.[0] ?? 0)
 
 export default function WorkoutHistory() {
   const [logs, setLogs] = useState<WorkoutLog[]>(() => cacheGet<WorkoutLog[]>('sessions') ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('sessions'))
+  const [planDays, setPlanDays] = useState<PlanDay[]>(() => cacheGet<PlanDay[]>('plan-days') ?? [])
+  const [catalogExercises, setCatalogExercises] = useState<ExerciseLibraryItem[]>([])
   const navigate = useNavigate()
   const [detail, setDetail] = useState<WorkoutLog | null>(null)
   const [dateFilter, setDateFilter] = useState<'all' | 'year' | 'month' | 'day'>('all')
@@ -38,6 +44,19 @@ export default function WorkoutHistory() {
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    Promise.all([api.getPlan(), api.catalog()]).then(([plan, catalog]) => {
+      const days = (plan.plan ?? []) as PlanDay[]
+      setPlanDays(days); cacheSet('plan-days', days)
+      setCatalogExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])
+    }).catch(() => { /* saved session results remain available */ })
+  }, [])
+  useEffect(() => {
+    const sessionId = new URLSearchParams(window.location.search).get('session')
+    if (!sessionId) return
+    const matchingSession = logs.find((log) => log.id === sessionId)
+    if (matchingSession) setDetail(matchingSession)
+  }, [logs])
 
   const yearOptions = useMemo(() => [...new Set(logs.map((log) => sessionDate(log).slice(0, 4)))].sort((a, b) => b.localeCompare(a)), [logs])
   useEffect(() => {
@@ -51,6 +70,19 @@ export default function WorkoutHistory() {
     if (dateFilter === 'day') return date === filterDay
     return true
   }), [logs, dateFilter, filterYear, filterMonth, filterDay])
+  const workoutTarget = (exercise: WorkoutLog['exercises'][number]) => {
+    const planned = planDays.flatMap(flattenExercises).find((item) => item.id === exercise.exerciseId || exerciseKey(item.name) === exerciseKey(exercise.name))
+    const catalog = catalogExercises.find((item) => item.id === exercise.exerciseId || exerciseKey(item.name) === exerciseKey(exercise.name))
+    const isHold = exercise.metric === 'hold' || exercise.metric === 'duration'
+    const targetDose = isHold
+      ? exercise.targetHold ?? planned?.holdSeconds ?? catalog?.default_hold
+      : exercise.targetReps ?? planned?.reps ?? catalog?.default_reps
+    const targetSets = exercise.targetSets ?? planned?.sets ?? catalog?.default_sets ?? 1
+    const minimum = firstTargetNumber(targetDose)
+    const qualifyingSets = exercise.sets.filter((set) => set.done && minimum > 0
+      && (isHold ? set.holdSeconds ?? 0 : set.reps ?? 0) >= minimum).length
+    return { targetSets, targetDose, qualifyingSets, minimum }
+  }
 
   const deleteLog = (id: string) => {
     const prev = logs
@@ -157,11 +189,18 @@ export default function WorkoutHistory() {
           <div className="space-y-2">
             {detail.exercises.map((ex, i) => (
               <div key={i} className="rounded-xl border border-line bg-ink-800/40 p-3">
+                {(() => {
+                  const target = workoutTarget(ex)
+                  return (
+                    <>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-sm font-medium text-white">{ex.name}</span>
-                  <span className="text-[11px] text-muted">{ex.sets.filter((s) => s.done).length}/{ex.targetSets ?? '—'} sets</span>
+                  <span className="text-[11px] text-muted">{ex.sets.filter((s) => s.done).length}/{target.targetSets} sets done</span>
                 </div>
-                <p className="mb-2 text-[11px] text-muted">Target: {ex.targetSets ?? '—'} × {ex.metric === 'hold' || ex.metric === 'duration' ? `${ex.targetHold ?? '—'} sec` : ex.targetReps ?? '—'}</p>
+                <p className="mb-2 text-[11px] text-muted">
+                  Plan target: {target.targetSets} × {target.targetDose ?? '—'}{ex.metric === 'hold' || ex.metric === 'duration' ? ' sec' : ' reps'}
+                  {target.minimum > 0 && <span className="ml-1 text-muted-soft">· {target.qualifyingSets}/{target.targetSets} sets met the per-set minimum for skill progression</span>}
+                </p>
                 <div className="flex flex-wrap gap-1.5">
                   {ex.sets.map((s, j) => (
                     <span key={j} className={`rounded-md px-2 py-0.5 font-mono text-[11px] ${s.done ? 'bg-lime/12 text-lime' : 'bg-ink-500 text-muted-soft line-through'}`}>
@@ -173,6 +212,9 @@ export default function WorkoutHistory() {
                 </div>
                 {ex.skipped && <p className="mt-2 text-[11px] font-medium text-amber-300">Not completed</p>}
                 {ex.notes && <p className="mt-1.5 text-[11px] italic text-muted">{ex.notes}</p>}
+                    </>
+                  )
+                })()}
               </div>
             ))}
           </div>

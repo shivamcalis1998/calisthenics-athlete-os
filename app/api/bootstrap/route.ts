@@ -6,6 +6,7 @@
 // Shapes mirror src/store/types.ts (camelCase) for a drop-in store rewire.
 // ============================================================================
 import { withUser, json, must } from '@/lib/api/http'
+import { syncPendingSkillHistory } from '@/lib/api/skill-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +21,7 @@ type Row = Record<string, any>
 
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
+    const skillSync = await syncPendingSkillHistory(supabase, userId)
     const q = (table: string) => supabase.from(table).select('*')
 
     const [
@@ -222,6 +224,8 @@ export async function GET() {
       nutritionTargets, foods, meals: mealsOut, water: waterOut,
       runs: runsOut, skips: skipsOut, rec,
       programme, milestones: milestonesOut, acad,
+      skillSyncPending: skillSync.pending,
+      skillSyncWarning: skillSync.warning,
     })
   })
 }
