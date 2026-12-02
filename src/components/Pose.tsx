@@ -20,7 +20,6 @@ interface PoseDef {
   trail?: boolean
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const P: Record<string, any> = {
   _floor: '<rect x="0" y="176" width="320" height="24" fill="#0e1011"/><path d="M0 176h320" stroke="rgba(255,255,255,.12)"/>',
   _bar: (y: number, x1 = 70, x2 = 270) =>

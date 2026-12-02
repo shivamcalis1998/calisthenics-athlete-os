@@ -339,7 +339,7 @@ export default function Dashboard() {
                   <Icons.Target size={15} className="text-lime" /> {[...new Set(today?.exercises.map((e) => e.skillTag).filter(Boolean))][0] ?? 'Strength'}
                 </div>
                 <button onClick={() => navigate('/today')} className="mt-5 inline-flex h-[42px] items-center gap-2.5 rounded-[10px] bg-gradient-to-b from-lime-300 to-lime-500 px-6 text-sm font-bold text-lime-on shadow-go transition hover:-translate-y-px hover:brightness-105">
-                  Start Workout <Icons.Play size={14} fill="currentColor" />
+                  Build Adaptive Session <Icons.Sparkles size={14} />
                 </button>
               </>
             )}

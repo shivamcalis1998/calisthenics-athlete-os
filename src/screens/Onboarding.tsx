@@ -333,7 +333,7 @@ export default function Onboarding() {
                 </FieldBox>
                 {numField("age", "Age (optional)", { placeholder: "e.g. 24" })}
                 <p className="rounded-xl bg-ink-800/50 p-3 text-xs text-muted">
-                  We'll preload the 12-week programme and use your numbers to
+                  We&apos;ll preload the 12-week programme and use your numbers to
                   personalise your dashboard. You can change anything later in
                   Settings.
                 </p>
@@ -482,7 +482,7 @@ export default function Onboarding() {
                   }
                 />
                 <p className="rounded-xl bg-lime/5 p-3 text-xs text-lime">
-                  Looks good! We'll save these as your starting point so every
+                  Looks good! We&apos;ll save these as your starting point so every
                   chart begins with real data.
                 </p>
               </div>

@@ -10,6 +10,8 @@ import { useAuth } from '@/store/useAuth'
 import { Badge } from './ui'
 import { IconSprite } from './IconSprite'
 
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => ['/', '/today', '/plan', '/exercises', '/progress'].includes(item.to))
+
 function Logo({ collapsed }: { collapsed?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
@@ -194,13 +196,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
         {/* Mobile bottom nav */}
         <nav className="sticky bottom-0 z-40 grid grid-cols-5 border-t border-line bg-ink-800/95 backdrop-blur-md lg:hidden">
-          {[
-            NAV_ITEMS[0],
-            NAV_ITEMS[1],
-            NAV_ITEMS[4],
-            NAV_ITEMS[8],
-            NAV_ITEMS[2],
-          ].map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const Icon = Icons[item.icon] as React.ElementType
             return (
               <NavLink

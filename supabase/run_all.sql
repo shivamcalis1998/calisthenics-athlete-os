@@ -27,6 +27,12 @@
 \i supabase/schema/15_roadmap.sql
 \i supabase/schema/16_academy.sql
 \i supabase/schema/17_provisioning.sql
+\i supabase/schema/18_plan_sections.sql
+\i supabase/schema/20_cycle_keys.sql
+\i supabase/schema/21_admin_usage.sql
+\i supabase/schema/22_delete_account.sql
+\i supabase/schema/23_exercise_library.sql
+\i supabase/schema/19_grants.sql
 
 -- seeds (catalog data)
 \i supabase/seed/01_equipment_objectives.sql
@@ -35,3 +41,5 @@
 \i supabase/seed/04_metrics.sql
 \i supabase/seed/05_programme_and_milestones.sql
 \i supabase/seed/06_plan_template.sql
+\i supabase/seed/07_plan_sections.sql
+\i supabase/seed/08_exercise_library.sql

@@ -10,12 +10,14 @@ import { motion } from 'framer-motion'
 import { useSearchParams } from 'next/navigation'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
+import { Link } from '@/components/router'
 import { Icons } from '@/components/icons'
-import { Card, EmptyState, RingProgress, Badge } from '@/components/ui'
+import { Card, EmptyState, RingProgress, Badge, ProgressBar } from '@/components/ui'
 import { TodaySkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import WorkoutMode from '@/components/WorkoutMode'
 import { dayCount, flattenExercises, targetLabel, orderDays, dayOrderIndex, cycleTodayKey, cycleShortLabel, type PlanDay } from '@/lib/plan'
+import { buildAdaptiveSession, type RecoverySnapshot, type RecentWorkout } from '@/lib/adaptiveCoach'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}` }
@@ -30,22 +32,33 @@ export default function TodayWorkout() {
   const [dayDone, setDayDone] = useState<Record<string, string[]>>(() => cacheGet<TodayCache>('today')?.dayDone ?? {})
   const [currentWeek, setCurrentWeek] = useState(() => cacheGet<TodayCache>('today')?.currentWeek ?? 1)
   const [loading, setLoading] = useState(() => !cacheHas('today'))
+  const [coachLoading, setCoachLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [recoveryEntries, setRecoveryEntries] = useState<RecoverySnapshot[]>([])
+  const [recentWorkouts, setRecentWorkouts] = useState<RecentWorkout[]>([])
   const [sel, setSel] = useState<string>('')
-  const [wm, setWm] = useState<{ open: boolean; startId?: string }>({ open: false })
+  const [wm, setWm] = useState<{ open: boolean; startId?: string; mode?: 'adaptive' | 'full' }>({ open: false })
 
   const load = useCallback(async () => {
     setError(null)
+    setCoachLoading(true)
     try {
       let planRes = await api.getPlan()
       if (!planRes.plan || planRes.plan.length === 0) { await api.provision(); planRes = await api.getPlan() }
-      const [dc, prog] = await Promise.all([api.getDayCompletions(), api.getProgramme().catch(() => ({ currentWeek: 1 }))])
+      const [dc, prog, recovery, sessions] = await Promise.all([
+        api.getDayCompletions(),
+        api.getProgramme().catch(() => ({ currentWeek: 1 })),
+        api.getRecovery().catch(() => ({ entries: [] })),
+        api.getSessions().catch(() => ({ logs: [] })),
+      ])
       const bundle: TodayCache = { plan: planRes.plan as PlanDay[], dayDone: dc.dayDone ?? {}, currentWeek: prog.currentWeek ?? 1 }
       setPlan(bundle.plan); setDayDone(bundle.dayDone); setCurrentWeek(bundle.currentWeek)
+      setRecoveryEntries((recovery.entries ?? []) as RecoverySnapshot[])
+      setRecentWorkouts((sessions.logs ?? []) as RecentWorkout[])
       cacheSet('today', bundle)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load workout.')
-    } finally { setLoading(false) }
+    } finally { setLoading(false); setCoachLoading(false) }
   }, [])
 
   useEffect(() => { void load() }, [load])
@@ -71,6 +84,10 @@ export default function TodayWorkout() {
   const doneIds = (dayDone[selIso] ?? []).filter((id) => exIds.includes(id))
   const pct = exIds.length ? Math.round((doneIds.length / exIds.length) * 100) : 0
   const isToday = dd.key === tKey
+  const utcIso = new Date().toISOString().slice(0, 10)
+  const checkIn = recoveryEntries.find((entry) => entry.date === selIso) ?? recoveryEntries.find((entry) => entry.date === utcIso)
+  const coach = buildAdaptiveSession(dd, checkIn, recentWorkouts)
+  const workoutDay = coach.day
 
   const toggle = (id: string) => {
     const has = (dayDone[selIso] ?? []).includes(id)
@@ -88,20 +105,35 @@ export default function TodayWorkout() {
   }
 
   return (
-    <Stagger className="pb-20">
+    <Stagger className="w-full min-w-0 overflow-x-clip pb-20">
       {/* header */}
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{isToday ? "Today's Workout" : dd.title}</h1>
           <p className="mt-1 text-sm text-muted">{todayDateStr()} · Day {dayOrderIndex(dd.key)} of {plan.length} · Week {currentWeek} of 12 · {phaseName(currentWeek)}</p>
         </div>
-        {dayCount(dd) > 0 && (
-          <button onClick={() => setWm({ open: true })} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 px-6 text-sm font-bold text-ink-900 shadow-go transition hover:-translate-y-px hover:brightness-105">
-            Start Workout <Icons.Play size={15} fill="currentColor" />
-          </button>
-        )}
       </div>
 
+      <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
+            <button disabled={coachLoading || dayCount(dd) === 0} onClick={() => setWm({ open: true, mode: 'adaptive' })}
+              className="group flex min-h-[62px] items-center gap-3 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 px-4 py-3 text-left text-ink-900 shadow-go transition hover:-translate-y-px hover:brightness-105 disabled:cursor-wait disabled:opacity-60">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-black/10"><Icons.Sparkles size={18} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold">Start Adaptive Workout</span>
+                <span className="mt-0.5 block text-[11px] font-medium text-ink-900/75">Use today&apos;s coach recommendations</span>
+              </span>
+              <Icons.ArrowRight size={17} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </button>
+            <button disabled={coachLoading || dayCount(dd) === 0} onClick={() => setWm({ open: true, mode: 'full' })}
+              className="group flex min-h-[62px] items-center gap-3 rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-white transition hover:border-white/20 hover:bg-white/[0.06] disabled:cursor-wait disabled:opacity-60">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.07] text-muted"><Icons.Dumbbell size={17} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">Start Full Workout</span>
+                <span className="mt-0.5 block text-[11px] text-muted">Follow your original plan</span>
+              </span>
+              <Icons.ArrowRight size={17} className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
+            </button>
+          </div>
       {/* day strip */}
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
         {orderDays(plan).map((d) => {
@@ -132,24 +164,102 @@ export default function TodayWorkout() {
         <RingProgress value={pct} size={92} stroke={9} label={`${pct}%`} sublabel={`${doneIds.length}/${exIds.length}`} />
       </Card>
 
+      <Card className="relative mb-4 overflow-hidden border-lime/20 bg-gradient-to-br from-[#171B1B] via-[#111414] to-[#14190F] p-0">
+        <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-lime/[0.06] blur-3xl" />
+        <div className="relative p-4 sm:p-5 lg:p-6">
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-lime/20 bg-lime/10 text-lime shadow-[0_0_24px_rgba(201,229,0,0.08)]"><Icons.Sparkles size={20} /></span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-lime">Personalized for today</p>
+                <h2 className="mt-0.5 truncate text-lg font-bold tracking-tight text-white">Adaptive Coach</h2>
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+              {coach.score != null && (
+                <div className="flex min-w-[124px] items-center gap-2.5 rounded-xl border border-white/[0.07] bg-black/20 px-3 py-2">
+                  <span className="text-lg font-bold leading-none text-white">{coach.score}%</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[9px] font-bold uppercase tracking-wider text-muted">Recovery</span>
+                    <ProgressBar value={coach.score} className="mt-1 !h-1 w-16" />
+                  </span>
+                </div>
+              )}
+              <Badge className="max-w-full whitespace-normal text-center" tone={coach.score == null ? 'muted' : coach.score < 60 ? 'red' : coach.score < 80 ? 'amber' : 'lime'}>
+                {coach.status}
+              </Badge>
+            </div>
+          </div>
+
+          <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[#CDD1D2]">{coach.reason}</p>
+
+          {coach.changes.length > 0 ? (
+            <section className="mt-5 border-t border-white/[0.08] pt-4">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Today&apos;s adjustments</h3>
+                  <p className="mt-0.5 text-xs text-muted">Every exercise change is listed below.</p>
+                </div>
+                <Badge tone="muted">{coach.changes.length} {coach.changes.length === 1 ? 'change' : 'changes'}</Badge>
+              </div>
+              <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {coach.changes.map((change) => {
+                  const divider = change.indexOf(':')
+                  const exercise = divider < 0 ? change : change.slice(0, divider)
+                  const detail = divider < 0 ? '' : change.slice(divider + 1).trim()
+                  return (
+                    <li key={change} className="flex min-w-0 items-start gap-2.5 rounded-xl border border-white/[0.07] bg-black/20 px-3 py-3 transition-colors hover:border-lime/20 hover:bg-lime/[0.04]">
+                      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-lime/10 text-lime"><Icons.ArrowRight size={13} /></span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold leading-snug text-white">{exercise}</span>
+                        {detail && <span className="mt-1 block break-words text-[11px] leading-relaxed text-muted">{detail}</span>}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ) : (
+            <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-black/15 px-3 py-3">
+              <Icons.CheckCircle2 size={16} className="mt-0.5 shrink-0 text-lime" />
+              <p className="text-xs leading-relaxed text-muted">Your plan stays as written today. The coach will suggest changes when your recovery or logged results call for them.</p>
+            </div>
+          )}
+
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-soft"><Icons.Lightbulb size={13} /> Skill steps advance after two consecutive target sessions.</span>
+            {!checkIn && !dd.isRest && <Link to="/recovery" className="inline-flex items-center gap-1 text-xs font-semibold text-lime hover:underline">Log today&apos;s recovery <Icons.ChevronRight size={13} /></Link>}
+          </div>
+        </div>
+      </Card>
+
+      <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
+        <div>
+          <h2 className="text-sm font-semibold text-white">Workout preview</h2>
+          <p className="mt-0.5 text-xs text-muted">Targets shown here reflect the adaptive option.</p>
+        </div>
+        <Badge tone={coach.changes.length ? 'lime' : 'muted'}>{coach.changes.length ? 'Adaptive targets' : 'Plan as written'}</Badge>
+      </div>
+
       {/* sections */}
       {dd.sections.length === 0 ? (
         <Card className="p-8"><EmptyState icon="Layers" title={dd.isRest ? 'Rest day' : 'No exercises yet'} description={dd.isRest ? 'Prioritise sleep, mobility and nutrition.' : 'Add exercises to this day in the Plan Builder.'} /></Card>
       ) : (
-        <Stagger className="grid gap-3.5 lg:grid-cols-2">
-          {dd.sections.map((s) => (
-            <Card key={s.id} className="overflow-hidden">
+        <Stagger className="grid min-w-0 gap-3.5 lg:grid-cols-2">
+          {workoutDay.sections.map((s) => (
+            <Card key={s.id} className="w-full max-w-full min-w-0 overflow-hidden">
               <div className="flex items-center gap-2 border-b border-line px-4 py-3">
                 <Icons.Layers size={15} className="text-lime" />
-                <h3 className="text-sm font-semibold text-white">{s.name}</h3>
+                <h3 className="min-w-0 truncate text-sm font-semibold text-white">{s.name}</h3>
                 <span className="ml-auto text-[11px] text-muted-soft">{s.exercises.length} {s.exercises.length === 1 ? 'exercise' : 'exercises'}</span>
               </div>
-              <ul className="divide-y divide-line">
+              <ul className="min-w-0 divide-y divide-line">
                 {s.exercises.map((e) => {
                   const done = (dayDone[selIso] ?? []).includes(e.id)
                   return (
-                    <li key={e.id} className={`flex items-center gap-3 px-4 py-2.5 ${done ? 'opacity-60' : ''}`}>
-                      <button onClick={() => setWm({ open: true, startId: e.id })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600" aria-label={`Start ${e.name}`}>
+                    <li key={e.id} className={`flex min-w-0 items-center gap-2 overflow-hidden px-3 py-2.5 sm:gap-3 sm:px-4 ${done ? 'opacity-60' : ''}`}>
+                      <button disabled={coachLoading} onClick={() => setWm({ open: true, startId: e.id, mode: 'adaptive' })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600 disabled:cursor-wait disabled:opacity-60" aria-label={`Start adaptive session at ${e.name}`}>
                         {e.imageUrl
                           // eslint-disable-next-line @next/next/no-img-element
                           ? <img src={e.imageUrl} alt="" className="h-full w-full object-cover" />
@@ -157,9 +267,12 @@ export default function TodayWorkout() {
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className={`truncate text-sm font-medium text-white ${done ? 'line-through' : ''}`}>{e.name}</div>
-                        <div className="mt-0.5 text-[11px] text-muted">{e.sets} × {targetLabel(e)}{e.restSeconds ? ` · rest ${e.restSeconds}s` : ''}</div>
+                        <div className="mt-0.5 flex min-w-0 flex-wrap gap-x-1 text-[11px] text-muted">
+                          <span>{e.sets} × {targetLabel(e)}{e.restSeconds ? ` · rest ${e.restSeconds}s` : ''}</span>
+                          {e.skillTag && <span className="text-lime/80 sm:hidden">· {e.skillTag}</span>}
+                        </div>
                       </div>
-                      {e.skillTag && <Badge tone="lime">{e.skillTag}</Badge>}
+                      {e.skillTag && <Badge className="hidden max-w-[100px] shrink-0 truncate sm:inline-flex" tone="lime">{e.skillTag}</Badge>}
                       <button onClick={() => toggle(e.id)} aria-pressed={done} aria-label={`Mark ${e.name} complete`}
                         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 transition ${done ? 'border-lime bg-lime text-ink-900' : 'border-[#5a6063] bg-ink-600 text-transparent hover:border-lime hover:text-lime/50'}`}>
                         <Icons.Check size={14} strokeWidth={3} />
@@ -175,12 +288,12 @@ export default function TodayWorkout() {
 
       {wm.open && (
         <WorkoutMode
-          day={dd}
+          day={wm.mode === 'full' ? dd : workoutDay}
           startId={wm.startId}
           initialDone={dayDone[selIso] ?? []}
           currentWeek={currentWeek}
           onPersistDone={persistDone}
-          onClose={() => setWm({ open: false })}
+          onClose={() => { setWm({ open: false }); void load() }}
         />
       )}
     </Stagger>

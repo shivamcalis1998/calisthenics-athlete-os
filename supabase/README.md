@@ -12,6 +12,7 @@ supabase/
   schema/      DDL — one file per domain (run in numeric order)
   seed/        catalog data (the old src/data/*.ts, as rows)
   run_all.sql  applies schema/* then seed/* in order (psql only)
+  all_in_one.sql combined SQL for the Supabase dashboard SQL editor
   README.md    this file
   schema.sql   DEPRECATED legacy single-blob schema (kept for reference)
 ```
@@ -24,10 +25,19 @@ psql "$SUPABASE_DB_URL" -f supabase/run_all.sql
 ```
 
 **Option B — Supabase dashboard SQL editor** (no `\i` support): open each file
-and run it, in this order — all of `schema/00 … 17`, then all of `seed/01 … 06`.
+and run it, in this order — schemas `00 … 18`, `20 … 23`, then `19_grants.sql`
+(grants must follow every table creation), then seeds `01 … 08`.
 
 Everything is idempotent (`create … if not exists`, `drop policy if exists`,
 seed `on conflict do update`), so re-running is safe.
+
+The exercise library import in `seed/08_exercise_library.sql` contains every
+source category placement. The supplied file has 378 category rows and 369
+distinct names; repeated names are stored once and linked to all listed
+categories. Progression edges are directional (easier to harder) and protected
+by a database trigger against cycles. Exercise-to-skill links point to the
+existing `skill_catalog`. Each imported entry also receives a numbered,
+variation-aware form guide and common mistakes to avoid.
 
 ## Schema files (`schema/`)
 
@@ -51,6 +61,15 @@ seed `on conflict do update`), so re-running is safe.
 | `15_roadmap.sql` | `user_milestones` |
 | `16_academy.sql` | `academy_plan`, `academy_equipment`, `academy_levels`, `academy_milestones` |
 | `17_provisioning.sql` | `seed_user_defaults(uid)` — clones catalogs → a new user's rows at onboarding |
+| `18_plan_sections.sql` | named plan sections and exercise image storage |
+| `20_cycle_keys.sql` | rotating plan cycle key constraints and conversions |
+| `21_admin_usage.sql` | admin usage aggregates and authorization helpers |
+| `22_delete_account.sql` | account deletion RPC |
+| `23_exercise_library.sql` | exercise metadata, category links, skill links and typed exercise relationships |
+| `19_grants.sql` | role grants for every table and function; apply after all schema files |
+
+Seed `07_plan_sections.sql` fills named sections in the weekly template;
+`08_exercise_library.sql` imports and verifies the supplied exercise library.
 
 **Catalog vs per-user:** catalog tables are global and read-only to users
 (`select … to authenticated using (true)`; writes via SQL editor / service
@@ -66,7 +85,7 @@ enforce RLS. Shared helpers: `src/lib/api/http.ts`. Browser client:
 
 | Endpoint | Methods |
 |----------|---------|
-| `/api/catalog` | GET — all reference data |
+| `/api/catalog` | GET — all reference data, including the exercise library and relationships |
 | `/api/bootstrap` | GET — assemble full user state · POST — provision new user |
 | `/api/profile` | GET · PUT (profile + settings) |
 | `/api/plan` | GET · PUT (replace weekly split) |

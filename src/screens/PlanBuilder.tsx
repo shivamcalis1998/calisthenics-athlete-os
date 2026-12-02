@@ -46,6 +46,12 @@ interface CatalogExercise {
   rest_seconds?: number | null
   notes?: string | null
   skill_tag?: string | null
+  skill_tags?: string[] | null
+  category?: string | null
+  categories?: string[] | null
+  difficulty?: string | null
+  equipment?: string[] | null
+  primary_muscles?: string[] | null
 }
 
 // Trackable benchmark movements (aligned with the metric catalog) offered at
@@ -422,7 +428,10 @@ function ExerciseEditor({
     return out
   }, [catalog])
   const q = draft.name.trim().toLowerCase()
-  const matches = (q ? pool.filter((c) => c.name.toLowerCase().includes(q)) : pool).slice(0, 14)
+  const matches = (q ? pool.filter((c) => [
+    c.name, c.category ?? '', ...(c.categories ?? []), c.difficulty ?? '',
+    ...(c.equipment ?? []), ...(c.primary_muscles ?? []), ...(c.skill_tags ?? []),
+  ].some((value) => value.toLowerCase().includes(q))) : pool).slice(0, 14)
 
   // Picking a library exercise fills the name AND sensible defaults, so it maps
   // cleanly during the workout + progress tracking.
@@ -437,7 +446,7 @@ function ExerciseEditor({
       holdSeconds: m === 'hold' || m === 'duration' ? (c.default_hold ?? '') : draft.holdSeconds,
       restSeconds: c.rest_seconds ?? draft.restSeconds,
       notes: c.notes ?? draft.notes,
-      skillTag: c.skill_tag ?? draft.skillTag,
+      skillTag: c.skill_tag ?? c.skill_tags?.[0] ?? draft.skillTag,
     })
     setSugOpen(false)
   }
@@ -495,7 +504,10 @@ function ExerciseEditor({
                       className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-white transition hover:bg-ink-600"
                     >
                       <Icons.Dumbbell size={14} className="shrink-0 text-lime" />
-                      <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <span className="block truncate">{c.name}</span>
+                        {(c.categories?.[0] ?? c.category ?? c.difficulty) && <span className="mt-0.5 block truncate text-[10px] text-muted-soft">{c.categories?.[0] ?? c.category}{c.difficulty ? ` · ${c.difficulty}` : ''}</span>}
+                      </span>
                       <span className="shrink-0 text-[11px] text-muted-soft">{METRIC_LABEL[c.metric]}{target ? ` · ${target}` : ''}</span>
                     </button>
                   )
