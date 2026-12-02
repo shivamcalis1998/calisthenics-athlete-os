@@ -12,7 +12,7 @@ import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Visual } from '@/components/Pose'
 import { Icons } from '@/components/icons'
-import { Card, CardHeader, Button, Input, Textarea, Select, Badge, RingProgress, EmptyState } from '@/components/ui'
+import { Card, CardHeader, Button, Input, Textarea, Select, Badge, RingProgress, EmptyState, ProgressBar } from '@/components/ui'
 import { SkillDetailSkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import { toast } from '@/components/Toast'
@@ -28,6 +28,8 @@ export default function SkillDetail() {
   const [skills, setSkills] = useState<Skill[]>(() => cacheGet<Skill[]>('skills') ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('skills'))
   const [histText, setHistText] = useState('')
+  const [stepResult, setStepResult] = useState('')
+  const [savingStep, setSavingStep] = useState(false)
   const [editLadder, setEditLadder] = useState(false)
   const [planDays, setPlanDays] = useState<PlanDay[]>(() => cacheGet<PlanDay[]>('plan-days') ?? [])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -37,6 +39,7 @@ export default function SkillDetail() {
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => { setStepResult('') }, [id])
   useEffect(() => {
     api.getPlan().then((r) => { const p = (r.plan ?? []) as PlanDay[]; setPlanDays(p); cacheSet('plan-days', p) }).catch(() => { /* non-blocking */ })
   }, [])
@@ -48,7 +51,12 @@ export default function SkillDetail() {
   const saveNow = (arr: Skill[]) => { if (timer.current) clearTimeout(timer.current); return api.saveSkills(arr) }
 
   const apply = (fn: (s: Skill) => Skill) => setSkills((prev) => {
-    const next = prev.map((s) => (s.id === id ? fn(s) : s))
+    const next = prev.map((s) => {
+      if (s.id !== id) return s
+      const changed = fn(s)
+      const current = Math.max(0, Math.min(changed.cur, changed.steps.length))
+      return { ...changed, pct: changed.steps.length ? Math.round((current / changed.steps.length) * 100) : 0 }
+    })
     cacheSet('skills', next); scheduleSave(next); return next
   })
   const update = (patch: Partial<Skill>) => apply((s) => ({ ...s, ...patch }))
@@ -59,7 +67,28 @@ export default function SkillDetail() {
   if (!skill) {
     return <div className="animate-fade-in"><Card className="p-8"><EmptyState icon="SearchX" title="Skill not found" description="It may have been removed." action={<Link to="/skills" className="text-sm font-semibold text-lime">← Back to Skills Lab</Link>} /></Card></div>
   }
-  const cur = skill.cur
+  const cur = Math.max(0, Math.min(skill.cur, skill.steps.length))
+  const progressPct = skill.steps.length ? Math.round((cur / skill.steps.length) * 100) : 0
+  const completeStep = () => {
+    const result = stepResult.trim()
+    if (!result) { toast.error('Enter the time or reps you achieved'); return }
+    if (cur >= skill.steps.length) { toast.success('All progression steps are complete'); return }
+    const nextCur = cur + 1
+    const next = skills.map((s) => s.id === id ? {
+      ...s,
+      cur: nextCur,
+      pct: Math.round((nextCur / s.steps.length) * 100),
+      pr: result,
+      hist: [...(s.hist ?? []), { d: new Date().toISOString().slice(0, 10), t: `${s.steps[cur]} — ${result}` }],
+    } : s)
+    if (timer.current) clearTimeout(timer.current)
+    setSkills(next); cacheSet('skills', next)
+    setStepResult('')
+    setSavingStep(true)
+    saveNow(next).then(() => {
+      toast.success(nextCur >= skill.steps.length ? 'Skill mastered!' : 'Step saved. Next step unlocked.')
+    }).catch(() => { setStepResult(result); toast.error('Could not save step') }).finally(() => setSavingStep(false))
+  }
   const addHist = () => {
     const t = histText.trim(); if (!t) return
     apply((s) => ({ ...s, hist: [...s.hist, { d: new Date().toISOString().slice(0, 10), t }] }))
@@ -68,18 +97,20 @@ export default function SkillDetail() {
 
   // --- ladder editing -------------------------------------------------------
   const setStep = (i: number, label: string) => apply((s) => { const steps = [...s.steps]; steps[i] = label; return { ...s, steps } })
-  const addStep = () => apply((s) => ({ ...s, steps: [...s.steps, `Step ${s.steps.length + 1}`] }))
+  const addStep = () => apply((s) => {
+    const steps = [...s.steps, `Step ${s.steps.length + 1}`]
+    return { ...s, steps, pct: Math.round((Math.min(s.cur, steps.length) / steps.length) * 100) }
+  })
   const removeStep = (i: number) => apply((s) => {
     if (s.steps.length <= 1) { toast.error('Keep at least one step'); return s }
     const steps = s.steps.filter((_, j) => j !== i)
-    const curStep = s.cur > i ? s.cur - 1 : Math.min(s.cur, steps.length - 1)
-    return { ...s, steps, cur: curStep }
+    const curStep = s.cur > i ? s.cur - 1 : Math.min(s.cur, steps.length)
+    return { ...s, steps, cur: curStep, pct: Math.round((curStep / steps.length) * 100) }
   })
   const moveStep = (i: number, dir: -1 | 1) => apply((s) => {
     const j = i + dir; if (j < 0 || j >= s.steps.length) return s
     const steps = [...s.steps];[steps[i], steps[j]] = [steps[j], steps[i]]
-    let c = s.cur; if (c === i) c = j; else if (c === j) c = i
-    return { ...s, steps, cur: c }
+    return { ...s, steps }
   })
 
   const deleteSkill = () => {
@@ -99,7 +130,7 @@ export default function SkillDetail() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
-          <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? '—'} · {skill.pct}% progress</p>
+          <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? 'All steps complete'} · {progressPct}% progress</p>
         </div>
         <Button variant="danger" size="sm" icon="Trash2" onClick={deleteSkill}>Delete</Button>
       </div>
@@ -112,10 +143,10 @@ export default function SkillDetail() {
             <div className="absolute inset-0 bg-gradient-to-t from-ink-800 via-transparent to-transparent" />
             <div className="absolute inset-x-0 bottom-0 flex items-end justify-between p-4">
               <div>
-                <Badge tone="lime">Level {cur + 1} / {skill.steps.length}</Badge>
-                <h2 className="mt-1.5 text-xl font-bold text-white">{skill.steps[cur] ?? '—'}</h2>
+                <Badge tone="lime">{cur >= skill.steps.length ? 'Mastered' : `Level ${cur + 1} / ${skill.steps.length}`}</Badge>
+                <h2 className="mt-1.5 text-xl font-bold text-white">{skill.steps[cur] ?? skill.steps[cur - 1] ?? '—'}</h2>
               </div>
-              <RingProgress value={skill.pct} size={78} stroke={8} label={`${skill.pct}%`} />
+              <RingProgress value={progressPct} size={78} stroke={8} label={`${progressPct}%`} />
             </div>
           </div>
           {/* Name + visual editor */}
@@ -132,7 +163,7 @@ export default function SkillDetail() {
 
         {/* Progression ladder */}
         <Card className="p-5">
-          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, reorder or remove rungs' : 'Tap a step to set your current level'} icon="ListOrdered" className="px-0 pt-0"
+          <CardHeader title="Progression ladder" subtitle={editLadder ? 'Rename, reorder or remove rungs' : 'Complete each step to unlock the next'} icon="ListOrdered" className="px-0 pt-0"
             action={<Button variant={editLadder ? 'primary' : 'ghost'} size="sm" icon={editLadder ? 'Check' : 'Pencil'} onClick={() => setEditLadder((v) => !v)}>{editLadder ? 'Done' : 'Edit'}</Button>} />
           <ol className="mt-4 space-y-1.5">
             {skill.steps.map((st, i) => (
@@ -148,14 +179,13 @@ export default function SkillDetail() {
                     </div>
                   </div>
                 ) : (
-                  <button onClick={() => update({ cur: i })}
-                    className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line hover:border-line-strong hover:bg-ink-600'}`}>
+                  <div className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left ${i === cur ? 'border-lime/40 bg-lime/10' : 'border-line'}`}>
                     <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i < cur ? 'bg-lime text-ink-900' : i === cur ? 'border-2 border-lime text-lime' : 'bg-ink-500 text-muted-soft'}`}>
                       {i < cur ? <Icons.Check size={13} strokeWidth={3} /> : i + 1}
                     </span>
                     <span className="flex-1 text-sm font-medium text-white">{st}</span>
-                    {i === cur ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
-                  </button>
+                    {i < cur ? <Badge tone="lime">Complete</Badge> : i === cur && cur < skill.steps.length ? <Badge tone="lime">Current</Badge> : i === cur + 1 ? <Badge tone="muted">Next</Badge> : null}
+                  </div>
                 )}
               </li>
             ))}
@@ -166,22 +196,38 @@ export default function SkillDetail() {
         {/* Stats */}
         <Card className="p-5">
           <CardHeader title="Skill stats" icon="Gauge" className="px-0 pt-0" />
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="label mb-1.5 block">Personal record</span>
-              <Input className="h-11" value={skill.pr} onChange={(e) => update({ pr: e.target.value })} placeholder="e.g. 8 sec" />
-            </label>
-            <div className="block">
-              <span className="label mb-1.5 block">Next progression</span>
-              <div className="flex h-11 items-center rounded-xl border border-line bg-ink-700/60 px-3.5 text-sm font-medium text-white">{skill.steps[cur + 1] || 'Mastered 🎉'}</div>
-            </div>
-            <div className="sm:col-span-2">
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="label">Skill progress</span>
-                <span className="text-sm font-bold text-lime">{skill.pct}%</span>
+          <div className="mt-4 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <span className="label mb-1.5 block">Current step</span>
+                <div className="flex min-h-11 items-center rounded-xl border border-line bg-ink-700/60 px-3.5 text-sm font-medium text-white">{skill.steps[cur] ?? 'All steps complete'}</div>
               </div>
-              <input type="range" min={0} max={100} value={skill.pct} onChange={(e) => update({ pct: Number(e.target.value) })}
-                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-ink-500 accent-lime" />
+              <div>
+                <span className="label mb-1.5 block">Next step</span>
+                <div className="flex min-h-11 items-center rounded-xl border border-line bg-ink-700/60 px-3.5 text-sm font-medium text-white">
+                  {cur < skill.steps.length - 1 ? skill.steps[cur + 1] : cur >= skill.steps.length ? 'Mastered' : 'Final step'}
+                </div>
+              </div>
+            </div>
+            {cur < skill.steps.length && (
+              <div>
+                <label className="label mb-1.5 block" htmlFor="step-result">Result for {skill.steps[cur]}</label>
+                <Input id="step-result" className="h-11" value={stepResult} disabled={savingStep} onChange={(e) => setStepResult(e.target.value)} placeholder="e.g. 20 sec or 8 reps" />
+                <p className="mt-1 text-[11px] text-muted-soft">Enter your best hold time, reps, or other result.</p>
+              </div>
+            )}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="label">Completed steps</span>
+                <span className="text-sm font-bold text-lime">{progressPct}%</span>
+              </div>
+              <ProgressBar value={progressPct} />
+              <p className="mt-1 text-[11px] text-muted-soft">{cur} of {skill.steps.length} steps complete</p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-muted">Latest result: <span className="font-medium text-white">{skill.pr || '—'}</span></p>
+              {cur < skill.steps.length && <Button variant="primary" icon="Check" disabled={savingStep} onClick={completeStep}>{savingStep ? 'Saving…' : 'Save & complete step'}</Button>}
+              {cur >= skill.steps.length && <Badge tone="lime">All steps complete</Badge>}
             </div>
           </div>
         </Card>

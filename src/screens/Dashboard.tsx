@@ -146,12 +146,15 @@ export default function Dashboard() {
   // Running = latest logged run (km · min); falls back to the onboarding baseline string.
   const latestRun = [...runsState].sort((a, b) => b.date.localeCompare(a.date))[0]
   const running = latestRun
-    ? `${latestRun.distanceKm} km · ${latestRun.durationMin}m`
-    : (state.profile.baselines.running || '').split(' ').slice(0, 2).join(' ')
+    ? `${latestRun.distanceKm} km · ${latestRun.durationMin} min`
+    : state.profile.baselines.running || '—'
   // Skipping = latest logged skip session (count or minutes).
   const latestSkip = [...skipsState].sort((a, b) => b.date.localeCompare(a.date))[0]
   const skipping = latestSkip
-    ? (latestSkip.skips ? `${latestSkip.skips}` : latestSkip.durationMin ? `${latestSkip.durationMin}m` : '—')
+    ? [
+        latestSkip.skips ? `${latestSkip.skips} skips` : '',
+        latestSkip.durationMin ? `${latestSkip.durationMin} min` : '',
+      ].filter(Boolean).join(' · ') || '—'
     : '—'
   const statTiles = [
     { icon: 'Scale' as const, value: `${stat('m-weight', String(state.profile.weightKg))} kg`, label: 'Weight' },
@@ -159,7 +162,7 @@ export default function Dashboard() {
     { icon: 'ArrowDown' as const, value: stat('m-dips', state.profile.baselines.dips) || '—', label: 'Dips' },
     { icon: 'MoveDown' as const, value: stat('m-pushups', state.profile.baselines.pushUps) || '—', label: 'Push-ups' },
     { icon: 'Minus' as const, value: secStat('m-lsit', state.profile.baselines.lSitSeconds), label: 'L-Sit' },
-    { icon: 'MoveVertical' as const, value: secStat('m-wallhs', state.profile.baselines.wallHandstandSeconds), label: 'Handstand' },
+    { icon: 'MoveVertical' as const, value: secStat('m-wallhs', state.profile.baselines.wallHandstandSeconds), label: 'Wall handstand' },
     { icon: 'Footprints' as const, value: running || '—', label: 'Running' },
     { icon: 'SkipForward' as const, value: skipping, label: 'Skipping' },
     { icon: 'Trophy' as const, value: `${state.workoutLogs.length}`, label: 'Sessions' },
@@ -288,7 +291,7 @@ export default function Dashboard() {
               className="rounded-xl border border-line bg-gradient-to-b from-[#171A1B] to-[#101213] p-4 transition-colors hover:border-lime/30"
             >
               <Icon size={25} className="text-lime" strokeWidth={2} />
-              <div className="mt-3 whitespace-nowrap text-xl font-bold tracking-tight">{s.value}</div>
+              <div className="mt-3 break-words text-base font-bold tracking-tight sm:text-xl">{s.value}</div>
               <div className="mt-0.5 text-[13px] text-[#BFC3C5]">{s.label}</div>
             </motion.div>
           )

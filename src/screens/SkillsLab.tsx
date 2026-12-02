@@ -53,22 +53,25 @@ export default function SkillsLab() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {skills.map((s) => {
-            const next = s.steps[s.cur + 1]
+            const cur = Math.max(0, Math.min(s.cur, s.steps.length))
+            const pct = s.steps.length ? Math.round((cur / s.steps.length) * 100) : 0
+            const current = s.steps[cur] ?? (cur >= s.steps.length ? 'Mastered' : '—')
+            const next = cur < s.steps.length - 1 ? s.steps[cur + 1] : cur >= s.steps.length ? 'Mastered' : 'Final step'
             return (
               <Link key={s.id} to={`/skills/${s.id}`}>
                 <Card hover className="overflow-hidden">
                   <div className="relative h-40 overflow-hidden bg-gradient-to-b from-ink-600 to-ink-800 [&>div]:h-full [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_svg]:h-full [&_svg]:w-full">
                     <Visual vis={s.vis ?? ''} alt={s.name} />
-                    <div className="absolute right-3 top-3"><RingProgress value={s.pct} size={54} stroke={5} label={`${s.pct}%`} /></div>
+                    <div className="absolute right-3 top-3"><RingProgress value={pct} size={54} stroke={5} label={`${pct}%`} /></div>
                   </div>
                   <div className="p-4">
                     <h3 className="text-sm font-semibold text-white">{s.name}</h3>
                     <dl className="mt-2 space-y-1 text-[12px]">
-                      <Row k="Current" v={s.steps[s.cur] ?? '—'} />
-                      <Row k="Next" v={next || 'Mastered'} />
+                      <Row k="Current" v={current} />
+                      <Row k="Next" v={next} />
                       <Row k="Record" v={s.pr || '—'} />
                     </dl>
-                    <ProgressBar value={s.pct} className="mt-3" />
+                    <ProgressBar value={pct} className="mt-3" />
                   </div>
                 </Card>
               </Link>

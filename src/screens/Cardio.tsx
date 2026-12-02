@@ -44,6 +44,7 @@ export default function Cardio() {
   const totalMin = runs.reduce((a, r) => a + r.durationMin, 0)
   const pace = wk ? totalMin / wk : 0
   const longest = runs.reduce((m, r) => Math.max(m, r.distanceKm), 0)
+  const skipCount = skips.reduce((a, s) => a + s.skips, 0)
   const skipMin = skips.reduce((a, s) => a + s.durationMin, 0)
   const endPct = Math.min(100, Math.round((longest / 12) * 100))
 
@@ -85,12 +86,12 @@ export default function Cardio() {
     toast.success('Session saved')
   }
 
-  const stats: [string, string, keyof typeof Icons][] = [
+  const stats: [string, string, keyof typeof Icons, string?][] = [
     ['Weekly distance', wk.toFixed(1) + ' km', 'Footprints'],
     ['Sessions', String(runs.length + skips.length), 'ListChecks'],
     ['Average pace', pc(pace), 'Clock'],
     ['Longest run', longest.toFixed(1) + ' km', 'Trophy'],
-    ['Skipping', skipMin + ' min', 'Activity'],
+    ['Skipping', skipCount.toLocaleString() + ' skips', 'Activity', skipMin + ' min total'],
   ]
 
   return (
@@ -98,7 +99,7 @@ export default function Cardio() {
       <PageHeader title="Cardio & Endurance" subtitle="Running, skipping and weekly endurance." />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {stats.map(([l, v, icon]) => <StatCard key={l} label={l} value={v} icon={icon} />)}
+        {stats.map(([l, v, icon, hint]) => <StatCard key={l} label={l} value={v} icon={icon} hint={hint} />)}
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
