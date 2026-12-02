@@ -8,6 +8,13 @@ import { withUser, json, readJson, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
 
+function readTargetSetMetadata(notes: unknown): { targetSets?: number; notes?: string } {
+  if (typeof notes !== 'string') return {}
+  const marker = /\[\[target-sets:(\d+)\]\]/.exec(notes)
+  const cleanNotes = notes.replace(/\s*\[\[target-sets:\d+\]\]\s*/g, ' ').trim()
+  return { targetSets: marker ? Number(marker[1]) : undefined, notes: cleanNotes || undefined }
+}
+
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
     const [logs, exs, sets] = await Promise.all([
@@ -22,15 +29,19 @@ export async function GET() {
         id: l.id, date: l.date, startedAt: l.started_at, finishedAt: l.finished_at,
         dayKey: l.day_key, title: l.title, durationSeconds: l.duration_seconds, notes: l.notes ?? undefined,
         totalSets: l.total_sets, totalReps: l.total_reps, totalVolumeKg: Number(l.total_volume_kg), prs: l.prs ?? [],
-        exercises: ex.filter((e) => e.log_id === l.id).map((e) => ({
-          exerciseId: e.exercise_id, name: e.name, metric: e.metric,
-          targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
-          notes: e.notes ?? undefined, skipped: e.skipped,
-          sets: st.filter((s) => s.logged_exercise_id === e.id).map((s) => ({
-            reps: s.reps ?? undefined, weightKg: s.weight_kg ?? undefined,
-            holdSeconds: s.hold_seconds ?? undefined, rpe: s.rpe ?? undefined, done: s.done,
-          })),
-        })),
+        exercises: ex.filter((e) => e.log_id === l.id).map((e) => {
+          const note = readTargetSetMetadata(e.notes)
+          return {
+            exerciseId: e.exercise_id, name: e.name, metric: e.metric,
+            targetSets: e.target_sets ?? note.targetSets,
+            targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
+            notes: note.notes, skipped: e.skipped,
+            sets: st.filter((s) => s.logged_exercise_id === e.id).map((s) => ({
+              reps: s.reps ?? undefined, weightKg: s.weight_kg ?? undefined,
+              holdSeconds: s.hold_seconds ?? undefined, rpe: s.rpe ?? undefined, done: s.done,
+            })),
+          }
+        }),
       })),
     })
   })
@@ -57,12 +68,24 @@ export async function POST(req: Request) {
     // Exercises + sets.
     for (let i = 0; i < (log.exercises ?? []).length; i++) {
       const e = log.exercises[i]
-      const { data: exIns, error: e1 } = await supabase.from('logged_exercises').insert({
+      const exerciseRow: Record<string, unknown> = {
         user_id: userId, log_id: logId, sort: i + 1, exercise_id: e.exerciseId ?? null,
         name: e.name, metric: e.metric, target_reps: e.targetReps ?? null,
-        target_hold: e.targetHold ?? null, notes: e.notes ?? null, skipped: !!e.skipped,
-      }).select('id').single()
-      if (e1) throw new Error(e1.message)
+        target_sets: e.targetSets ?? null, target_hold: e.targetHold ?? null, notes: e.notes ?? null, skipped: !!e.skipped,
+      }
+      let exerciseInsert = await supabase.from('logged_exercises').insert(exerciseRow).select('id').single()
+      // Keep completed workouts saveable while an existing database is waiting
+      // for migration 24; target set counts become available once it is applied.
+      if (exerciseInsert.error && /target_sets/i.test(exerciseInsert.error.message)) {
+        delete exerciseRow.target_sets
+        if (e.targetSets != null) {
+          const notes = typeof exerciseRow.notes === 'string' ? exerciseRow.notes : ''
+          exerciseRow.notes = `${notes} [[target-sets:${e.targetSets}]]`.trim()
+        }
+        exerciseInsert = await supabase.from('logged_exercises').insert(exerciseRow).select('id').single()
+      }
+      if (exerciseInsert.error) throw new Error(exerciseInsert.error.message)
+      const exIns = exerciseInsert.data
 
       const setRows = (e.sets ?? []).map((s: any, j: number) => ({
         user_id: userId, logged_exercise_id: exIns.id, set_index: j,

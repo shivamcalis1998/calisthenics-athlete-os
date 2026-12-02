@@ -25,7 +25,7 @@ psql "$SUPABASE_DB_URL" -f supabase/run_all.sql
 ```
 
 **Option B — Supabase dashboard SQL editor** (no `\i` support): open each file
-and run it, in this order — schemas `00 … 18`, `20 … 23`, then `19_grants.sql`
+and run it, in this order — schemas `00 … 18`, `20 … 25`, then `19_grants.sql`
 (grants must follow every table creation), then seeds `01 … 08`.
 
 Everything is idempotent (`create … if not exists`, `drop policy if exists`,
@@ -66,6 +66,8 @@ variation-aware form guide and common mistakes to avoid.
 | `21_admin_usage.sql` | admin usage aggregates and authorization helpers |
 | `22_delete_account.sql` | account deletion RPC |
 | `23_exercise_library.sql` | exercise metadata, category links, skill links and typed exercise relationships |
+| `24_session_target_sets.sql` | preserve planned set counts in completed workout logs |
+| `25_usage_session_history.sql` | expose every session and logged set in User Usage history |
 | `19_grants.sql` | role grants for every table and function; apply after all schema files |
 
 Seed `07_plan_sections.sql` fills named sections in the weekly template;

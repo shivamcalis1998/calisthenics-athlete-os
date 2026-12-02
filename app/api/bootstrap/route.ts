@@ -9,6 +9,13 @@ import { withUser, json, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
 
+function readTargetSetMetadata(notes: unknown): { targetSets?: number; notes?: string } {
+  if (typeof notes !== 'string') return {}
+  const marker = /\[\[target-sets:(\d+)\]\]/.exec(notes)
+  const cleanNotes = notes.replace(/\s*\[\[target-sets:\d+\]\]\s*/g, ' ').trim()
+  return { targetSets: marker ? Number(marker[1]) : undefined, notes: cleanNotes || undefined }
+}
+
 type Row = Record<string, any>
 
 export async function GET() {
@@ -84,12 +91,16 @@ export async function GET() {
       dayKey: l.day_key, title: l.title, durationSeconds: l.duration_seconds,
       totalSets: l.total_sets, totalReps: l.total_reps, totalVolumeKg: Number(l.total_volume_kg),
       prs: l.prs ?? [], notes: l.notes ?? undefined,
-      exercises: lex.filter((e) => e.log_id === l.id).map((e) => ({
-        exerciseId: e.exercise_id, name: e.name, metric: e.metric,
-        targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
-        notes: e.notes ?? undefined, skipped: e.skipped,
-        sets: lsets.filter((st) => st.logged_exercise_id === e.id).map(mapSet),
-      })),
+      exercises: lex.filter((e) => e.log_id === l.id).map((e) => {
+        const note = readTargetSetMetadata(e.notes)
+        return {
+          exerciseId: e.exercise_id, name: e.name, metric: e.metric,
+          targetSets: e.target_sets ?? note.targetSets,
+          targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
+          notes: note.notes, skipped: e.skipped,
+          sets: lsets.filter((st) => st.logged_exercise_id === e.id).map(mapSet),
+        }
+      }),
     }))
 
     // ---- active session ----

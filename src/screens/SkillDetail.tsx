@@ -132,7 +132,10 @@ export default function SkillDetail() {
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
           <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? 'All steps complete'} · {progressPct}% progress</p>
         </div>
-        <Button variant="danger" size="sm" icon="Trash2" onClick={deleteSkill}>Delete</Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link to={`/exercises?skill=${encodeURIComponent(skill.name)}`} className="inline-flex h-9 items-center gap-2 rounded-xl border border-lime/30 bg-lime/10 px-3 text-xs font-semibold text-lime transition hover:bg-lime/15"><Icons.Dumbbell size={15} />Build skill workout</Link>
+          <Button variant="danger" size="sm" icon="Trash2" onClick={deleteSkill}>Delete</Button>
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

@@ -14,6 +14,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/skills', label: 'Skills Lab', icon: 'Sparkles', group: 'train' },
   { to: '/exercises', label: 'Exercise Library', icon: 'Dumbbell', group: 'train' },
   { to: '/progress', label: 'Progress Tracker', icon: 'TrendingUp', group: 'track' },
+  { to: '/history', label: 'History', icon: 'History', group: 'track' },
   { to: '/nutrition', label: 'Nutrition', icon: 'Apple', group: 'track' },
   { to: '/cardio', label: 'Cardio & Endurance', icon: 'Footprints', group: 'track' },
   { to: '/recovery', label: 'Recovery', icon: 'HeartPulse', group: 'track' },

@@ -32,6 +32,8 @@
 \i supabase/schema/21_admin_usage.sql
 \i supabase/schema/22_delete_account.sql
 \i supabase/schema/23_exercise_library.sql
+\i supabase/schema/24_session_target_sets.sql
+\i supabase/schema/25_usage_session_history.sql
 \i supabase/schema/19_grants.sql
 
 -- seeds (catalog data)

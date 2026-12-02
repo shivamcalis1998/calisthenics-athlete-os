@@ -103,6 +103,7 @@ export interface LoggedExercise {
   exerciseId: string
   name: string
   metric: ExerciseMetric
+  targetSets?: number
   targetReps?: string
   targetHold?: string
   sets: LoggedSet[]

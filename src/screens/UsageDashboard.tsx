@@ -42,10 +42,20 @@ export interface UsageUser {
 }
 
 interface DayExercise { id: string; name: string; section?: string; done: boolean; completions: number; lastDate?: string | null }
+interface UsageSet { reps?: number | null; holdSeconds?: number | null; weightKg?: number | null; rpe?: number | null; done: boolean }
+interface UsageSessionExercise {
+  exerciseId?: string | null; name: string; metric: string; targetSets?: number | null
+  targetReps?: string | null; targetHold?: string | null; skipped?: boolean; sets: UsageSet[]
+}
+interface UsageSession {
+  id: string; date: string; startedAt?: string | null; finishedAt?: string | null; title?: string | null
+  durationSeconds?: number | null; totalSets?: number | null; totalReps?: number | null
+  totalVolumeKg?: number | null; exercises: UsageSessionExercise[]
+}
 interface DayDetail {
   key: string; label: string; title: string; focus?: string; isRest: boolean; sort: number
   total: number; doneCount: number; lastDate?: string | null; sessions: number
-  exercises: DayExercise[]
+  exercises: DayExercise[]; workouts?: UsageSession[]
 }
 
 // ---------------------------------------------------------------------------
@@ -95,7 +105,7 @@ function relTime(iso?: string | null): string {
 }
 function fmtDate(iso?: string | null): string {
   if (!iso) return '—'
-  const d = new Date(iso)
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T12:00:00`) : new Date(iso)
   return isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 function fmtDuration(sec: number): string {
@@ -287,7 +297,143 @@ function DayRow({ d }: { d: DayDetail }) {
   )
 }
 
-function DaysBreakdown({ userId }: { userId: string }) {
+function targetSummary(exercise: UsageSessionExercise): string {
+  const sets = exercise.targetSets == null ? '— sets' : `${exercise.targetSets} ${exercise.targetSets === 1 ? 'set' : 'sets'}`
+  const dose = exercise.targetReps
+    ? `${exercise.targetReps} reps`
+    : exercise.targetHold
+      ? `${exercise.targetHold} sec`
+      : exercise.metric === 'distance' ? 'distance' : exercise.metric === 'duration' ? 'duration' : null
+  return dose ? `${sets} × ${dose}` : sets
+}
+
+function actualSetSummary(set: UsageSet): string {
+  return [
+    set.reps != null ? `${set.reps} reps` : null,
+    set.holdSeconds != null ? `${set.holdSeconds}s` : null,
+    set.weightKg != null ? `${set.weightKg} kg` : null,
+    set.rpe != null ? `RPE ${set.rpe}` : null,
+  ].filter(Boolean).join(' · ') || 'No result saved'
+}
+
+function SessionExercise({ exercise }: { exercise: UsageSessionExercise }) {
+  const doneSets = exercise.sets.filter((set) => set.done).length
+  return (
+    <div className="rounded-lg border border-line bg-ink-700/40 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-white">{exercise.name}</div>
+          <div className="mt-1 text-[11px] text-muted">Target: {targetSummary(exercise)}</div>
+        </div>
+        <Badge tone={exercise.skipped ? 'amber' : doneSets ? 'lime' : 'muted'}>
+          {exercise.skipped ? 'Skipped' : `${doneSets}/${exercise.sets.length} sets done`}
+        </Badge>
+      </div>
+      {exercise.sets.length ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {exercise.sets.map((set, index) => (
+            <span key={index} className={cn(
+              'rounded-md border px-2 py-1 text-[10px]',
+              set.done ? 'border-lime/20 bg-lime/5 text-lime' : 'border-line text-muted',
+            )}>
+              Set {index + 1}: {actualSetSummary(set)}{!set.done && ' · incomplete'}
+            </span>
+          ))}
+        </div>
+      ) : <p className="mt-2 text-[11px] text-muted-soft">No set details were saved for this exercise.</p>}
+    </div>
+  )
+}
+
+function WorkoutSessionCard({ session }: { session: UsageSession & { dayTitle?: string } }) {
+  const [open, setOpen] = useState(false)
+  const loggedSetCount = session.exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0)
+  const setCount = loggedSetCount || session.totalSets || 0
+  const reps = session.exercises.reduce((sum, exercise) => sum + exercise.sets.reduce((setSum, set) => setSum + (set.reps ?? 0), 0), 0) || session.totalReps || 0
+  const duration = session.durationSeconds ?? 0
+  const startTime = session.startedAt ? new Date(session.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null
+  const volume = session.totalVolumeKg ? `${Math.round(session.totalVolumeKg)} kg volume` : null
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-ink-600/30">
+      <button onClick={() => setOpen((value) => !value)} className="flex w-full flex-wrap items-center gap-2.5 px-3 py-3 text-left hover:bg-ink-600/50 focus-ring">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lime/10 text-lime"><Icons.Dumbbell size={15} /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-semibold text-white">{session.title || 'Workout session'}</span>
+          <span className="mt-0.5 block text-[10px] text-muted">{[session.dayTitle, startTime, `${session.exercises.length} exercises`, `${setCount} sets`, `${reps} reps`, volume].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="text-[10px] text-muted-soft">{duration > 0 && duration < 60 ? `${duration}s` : fmtDuration(duration)}</span>
+        <Icons.ChevronDown size={15} className={cn('shrink-0 text-muted transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && <div className="space-y-2 border-t border-line p-3">
+        {session.exercises.length ? session.exercises.map((exercise, index) => (
+          <SessionExercise key={`${session.id}-${exercise.exerciseId ?? index}`} exercise={exercise} />
+        )) : <p className="text-xs text-muted">This session has no saved exercise details.</p>}
+      </div>}
+    </div>
+  )
+}
+
+function HistoryDateGroup({ date, sessions }: { date: string; sessions: (UsageSession & { dayTitle: string })[] }) {
+  const [open, setOpen] = useState(false)
+  const setCount = sessions.reduce((total, session) => total + (session.exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0) || session.totalSets || 0), 0)
+  const repCount = sessions.reduce((total, session) => total + (session.exercises.reduce((sum, exercise) => sum + exercise.sets.reduce((setSum, set) => setSum + (set.reps ?? 0), 0), 0) || session.totalReps || 0), 0)
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-ink-700/20">
+      <button onClick={() => setOpen((value) => !value)} className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left hover:bg-ink-600/40 focus-ring">
+        <Icons.CalendarDays size={15} className="text-lime" />
+        <span className="flex-1 text-xs font-semibold text-white">{fmtDate(date)}</span>
+        <span className="text-[10px] text-muted">{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'} · {setCount} sets · {repCount} reps</span>
+        <Icons.ChevronDown size={14} className={cn('text-muted transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && <div className="space-y-2 border-t border-line p-2">{sessions.map((session) => <WorkoutSessionCard key={session.id} session={session} />)}</div>}
+    </div>
+  )
+}
+
+function WorkoutHistory({ days, expectedSessions }: { days: DayDetail[]; expectedSessions: number }) {
+  const [year, setYear] = useState('all')
+  const [month, setMonth] = useState('all')
+  const [date, setDate] = useState('all')
+  const sessions = useMemo(() => days.flatMap((day) => (day.workouts ?? []).map((session) => ({ ...session, dayTitle: day.title || day.label || day.key }))), [days])
+  const years = [...new Set(sessions.map((session) => session.date.slice(0, 4)).filter(Boolean))].sort().reverse()
+  const matchingYear = sessions.filter((session) => year === 'all' || session.date.startsWith(`${year}-`))
+  const months = [...new Set(matchingYear.map((session) => session.date.slice(5, 7)).filter(Boolean))].sort()
+  const matchingMonth = matchingYear.filter((session) => month === 'all' || session.date.slice(5, 7) === month)
+  const dates = [...new Set(matchingMonth.map((session) => session.date))].sort().reverse()
+  const filtered = matchingMonth
+    .filter((session) => date === 'all' || session.date === date)
+    .sort((a, b) => `${b.date}${b.startedAt ?? ''}`.localeCompare(`${a.date}${a.startedAt ?? ''}`))
+  const byDate = new Map<string, typeof filtered>()
+  filtered.forEach((session) => byDate.set(session.date, [...(byDate.get(session.date) ?? []), session]))
+
+  return (
+    <Card className="p-4">
+      <CardHeader icon="History" title="Workout history" subtitle={`${sessions.length} sessions · actual logged sets and reps`} />
+      {sessions.length === 0 ? <p className="mt-3 text-xs text-muted">
+        {expectedSessions > 0
+          ? `This user has ${expectedSessions} logged workout${expectedSessions === 1 ? '' : 's'}, but detailed history is not available yet. Apply supabase/schema/25_usage_session_history.sql or the updated supabase/all_in_one.sql.`
+          : 'No completed workout sessions have been recorded yet.'}
+      </p> : <>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Select aria-label="Filter workout history by year" value={year} onChange={(event) => { setYear(event.target.value); setMonth('all'); setDate('all') }}>
+            <option value="all">All years</option>{years.map((value) => <option key={value} value={value}>{value}</option>)}
+          </Select>
+          <Select aria-label="Filter workout history by month" value={month} onChange={(event) => { setMonth(event.target.value); setDate('all') }}>
+            <option value="all">All months</option>{months.map((value) => <option key={value} value={value}>{new Date(`2000-${value}-01T12:00:00`).toLocaleDateString(undefined, { month: 'long' })}</option>)}
+          </Select>
+          <Select aria-label="Filter workout history by date" value={date} onChange={(event) => setDate(event.target.value)}>
+            <option value="all">All dates</option>{dates.map((value) => <option key={value} value={value}>{fmtDate(value)}</option>)}
+          </Select>
+        </div>
+        {filtered.length === 0 ? <p className="mt-3 text-xs text-muted">No workouts match these date filters.</p> : (
+          <div className="mt-3 space-y-3">{[...byDate.entries()].map(([day, daySessions]) => <HistoryDateGroup key={day} date={day} sessions={daySessions} />)}</div>
+        )}
+      </>}
+    </Card>
+  )
+}
+
+function DaysBreakdown({ userId, expectedSessions }: { userId: string; expectedSessions: number }) {
   const [days, setDays] = useState<DayDetail[] | null>(() => cacheGet<DayDetail[]>(`usage-days-${userId}`) ?? null)
   const [loading, setLoading] = useState(!cacheGet(`usage-days-${userId}`))
   const [err, setErr] = useState<string | null>(null)
@@ -305,21 +451,24 @@ function DaysBreakdown({ userId }: { userId: string }) {
   const complete = trainable.filter((d) => d.doneCount >= d.total).length
 
   return (
-    <Card className="p-4">
-      <CardHeader
-        icon="ListChecks"
-        title="Per-day completion"
-        subtitle={days ? `${complete}/${trainable.length} training days complete` : 'Which day is done, and which exercises'}
-      />
-      <div className="mt-3 space-y-2">
-        {loading && !days && Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12" />)}
-        {err && <p className="text-xs text-red-300">{err}</p>}
-        {days && days.length === 0 && !loading && (
-          <p className="text-xs text-muted">No plan days yet — this user hasn&apos;t set up a training plan.</p>
-        )}
-        {(days ?? []).map((d) => <DayRow key={d.key} d={d} />)}
-      </div>
-    </Card>
+    <div className="space-y-4">
+      <Card className="p-4">
+        <CardHeader
+          icon="ListChecks"
+          title="Per-day completion"
+          subtitle={days ? `${complete}/${trainable.length} training days complete` : 'Which day is done, and which exercises'}
+        />
+        <div className="mt-3 space-y-2">
+          {loading && !days && Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12" />)}
+          {err && <p className="text-xs text-red-300">{err}</p>}
+          {days && days.length === 0 && !loading && (
+            <p className="text-xs text-muted">No plan days yet — this user hasn&apos;t set up a training plan.</p>
+          )}
+          {(days ?? []).map((d) => <DayRow key={d.key} d={d} />)}
+        </div>
+      </Card>
+      {days && <WorkoutHistory days={days} expectedSessions={expectedSessions} />}
+    </div>
   )
 }
 
@@ -367,7 +516,7 @@ export function UserDetailView({ u }: { u: UsageUser }) {
         </Card>
 
         {/* per-day completion (done vs missed, which exercises) */}
-        <DaysBreakdown userId={u.id} />
+        <DaysBreakdown userId={u.id} expectedSessions={u.workouts.count} />
 
         {/* training totals */}
         <Card className="p-4">

@@ -41,6 +41,7 @@ create table if not exists public.logged_exercises (
   exercise_id   text,                 -- soft ref to a plan/catalog exercise
   name          text not null,
   metric        text not null check (metric in ('reps','hold','duration','distance')),
+  target_sets   int,
   target_reps   text,
   target_hold   text,
   notes         text,
@@ -49,6 +50,9 @@ create table if not exists public.logged_exercises (
   foreign key (user_id, log_id)
     references public.workout_logs (user_id, id) on delete cascade
 );
+
+alter table public.logged_exercises
+  add column if not exists target_sets integer;
 
 alter table public.logged_exercises enable row level security;
 drop policy if exists "logged_exercises self rw" on public.logged_exercises;

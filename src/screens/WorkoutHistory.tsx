@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@/components/router'
 import { Icons } from '@/components/icons'
 import { api } from '@/lib/api/client'
@@ -12,17 +12,45 @@ import { toast } from '@/components/Toast'
 import { formatDate, formatDuration } from '@/lib/utils'
 import type { WorkoutLog } from '@/store/types'
 
+const localDateISO = () => {
+  const date = new Date()
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+const sessionDate = (log: WorkoutLog) => {
+  if (!log.startedAt) return log.date
+  const date = new Date(log.startedAt)
+  if (Number.isNaN(date.getTime())) return log.date
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 export default function WorkoutHistory() {
   const [logs, setLogs] = useState<WorkoutLog[]>(() => cacheGet<WorkoutLog[]>('sessions') ?? [])
   const [loading, setLoading] = useState(() => !cacheHas('sessions'))
   const navigate = useNavigate()
   const [detail, setDetail] = useState<WorkoutLog | null>(null)
+  const [dateFilter, setDateFilter] = useState<'all' | 'year' | 'month' | 'day'>('all')
+  const [filterYear, setFilterYear] = useState(String(new Date().getFullYear()))
+  const [filterMonth, setFilterMonth] = useState(() => localDateISO().slice(0, 7))
+  const [filterDay, setFilterDay] = useState(localDateISO)
 
   const load = useCallback(async () => {
     try { const r = await api.getSessions(); const l = (r.logs ?? []) as WorkoutLog[]; setLogs(l); cacheSet('sessions', l) }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+
+  const yearOptions = useMemo(() => [...new Set(logs.map((log) => sessionDate(log).slice(0, 4)))].sort((a, b) => b.localeCompare(a)), [logs])
+  useEffect(() => {
+    if (yearOptions.length && !yearOptions.includes(filterYear)) setFilterYear(yearOptions[0])
+  }, [filterYear, yearOptions])
+  const oldestDate = useMemo(() => logs.reduce((oldest, log) => { const date = sessionDate(log); return !oldest || date < oldest ? date : oldest }, ''), [logs])
+  const filteredLogs = useMemo(() => logs.filter((log) => {
+    const date = sessionDate(log)
+    if (dateFilter === 'year') return date.startsWith(filterYear)
+    if (dateFilter === 'month') return date.startsWith(filterMonth)
+    if (dateFilter === 'day') return date === filterDay
+    return true
+  }), [logs, dateFilter, filterYear, filterMonth, filterDay])
 
   const deleteLog = (id: string) => {
     const prev = logs
@@ -50,8 +78,40 @@ export default function WorkoutHistory() {
           />
         </Card>
       ) : (
-        <div className="space-y-2">
-          {logs.map((log) => (
+        <>
+          <Card className="mb-4 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <label className="flex flex-col gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                Browse by
+                <select value={dateFilter} onChange={(event) => setDateFilter(event.target.value as typeof dateFilter)} className="h-10 min-w-40 rounded-lg border border-line-strong bg-ink-800 px-3 text-sm font-medium normal-case tracking-normal text-white outline-none focus:border-lime/50">
+                  <option value="all">All recorded sessions</option>
+                  <option value="year">Year</option>
+                  <option value="month">Month</option>
+                  <option value="day">Day</option>
+                </select>
+              </label>
+              {dateFilter === 'year' && <label className="flex flex-col gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted">Year
+                <select value={filterYear} onChange={(event) => setFilterYear(event.target.value)} className="h-10 min-w-32 rounded-lg border border-line-strong bg-ink-800 px-3 text-sm font-medium normal-case tracking-normal text-white outline-none focus:border-lime/50">
+                  {yearOptions.map((year) => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>}
+              {dateFilter === 'month' && <label className="flex flex-col gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted">Month
+                <input type="month" value={filterMonth} min={oldestDate.slice(0, 7)} max={localDateISO().slice(0, 7)} onChange={(event) => setFilterMonth(event.target.value)} className="h-10 rounded-lg border border-line-strong bg-ink-800 px-3 text-sm font-medium normal-case tracking-normal text-white outline-none focus:border-lime/50" />
+              </label>}
+              {dateFilter === 'day' && <label className="flex flex-col gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted">Day
+                <input type="date" value={filterDay} min={oldestDate} max={localDateISO()} onChange={(event) => setFilterDay(event.target.value)} className="h-10 rounded-lg border border-line-strong bg-ink-800 px-3 text-sm font-medium normal-case tracking-normal text-white outline-none focus:border-lime/50" />
+              </label>}
+              <div className="text-xs text-muted sm:ml-auto sm:text-right">
+                <p><b className="text-white">{filteredLogs.length}</b> of {logs.length} sessions</p>
+                <p className="mt-1 text-[10px] text-muted-soft">History begins {oldestDate}</p>
+              </div>
+            </div>
+          </Card>
+
+          {filteredLogs.length === 0 ? (
+            <Card className="py-6"><EmptyState icon="CalendarDays" title="No sessions in this period" description="Choose another year, month, or day to see your recorded workouts." /></Card>
+          ) : <div className="space-y-2">
+          {filteredLogs.map((log) => (
             <Card key={log.id} hover className="flex items-center gap-4 p-4">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-lime/12 text-lime">
                 <Icons.Dumbbell size={18} />
@@ -62,7 +122,7 @@ export default function WorkoutHistory() {
                   {log.prs.length > 0 && <Badge tone="lime"><Icons.Medal size={10} /> {log.prs.length} PR</Badge>}
                 </div>
                 <div className="flex flex-wrap gap-x-3 text-[11px] text-muted">
-                  <span>{formatDate(log.date)}</span>
+                  <span>{formatDate(sessionDate(log))}</span>
                   <span>{formatDuration(log.durationSeconds)}</span>
                   <span>{log.totalSets} sets</span>
                   <span>{log.totalReps} reps</span>
@@ -76,13 +136,14 @@ export default function WorkoutHistory() {
               </div>
             </Card>
           ))}
-        </div>
+          </div>}
+        </>
       )}
 
       {detail && (
         <Modal open onClose={() => setDetail(null)} title={detail.title} size="lg">
           <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Mini label="Date" value={formatDate(detail.date, { day: 'numeric', month: 'short' })} />
+            <Mini label="Date" value={formatDate(sessionDate(detail), { day: 'numeric', month: 'short' })} />
             <Mini label="Duration" value={formatDuration(detail.durationSeconds)} />
             <Mini label="Sets" value={`${detail.totalSets}`} />
             <Mini label="Reps" value={`${detail.totalReps}`} />
@@ -98,8 +159,9 @@ export default function WorkoutHistory() {
               <div key={i} className="rounded-xl border border-line bg-ink-800/40 p-3">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-sm font-medium text-white">{ex.name}</span>
-                  <span className="text-[11px] text-muted">{ex.sets.filter((s) => s.done).length}/{ex.sets.length} sets</span>
+                  <span className="text-[11px] text-muted">{ex.sets.filter((s) => s.done).length}/{ex.targetSets ?? '—'} sets</span>
                 </div>
+                <p className="mb-2 text-[11px] text-muted">Target: {ex.targetSets ?? '—'} × {ex.metric === 'hold' || ex.metric === 'duration' ? `${ex.targetHold ?? '—'} sec` : ex.targetReps ?? '—'}</p>
                 <div className="flex flex-wrap gap-1.5">
                   {ex.sets.map((s, j) => (
                     <span key={j} className={`rounded-md px-2 py-0.5 font-mono text-[11px] ${s.done ? 'bg-lime/12 text-lime' : 'bg-ink-500 text-muted-soft line-through'}`}>
@@ -109,6 +171,7 @@ export default function WorkoutHistory() {
                     </span>
                   ))}
                 </div>
+                {ex.skipped && <p className="mt-2 text-[11px] font-medium text-amber-300">Not completed</p>}
                 {ex.notes && <p className="mt-1.5 text-[11px] italic text-muted">{ex.notes}</p>}
               </div>
             ))}

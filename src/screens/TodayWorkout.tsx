@@ -18,10 +18,17 @@ import { Stagger } from '@/components/motion'
 import WorkoutMode from '@/components/WorkoutMode'
 import { dayCount, flattenExercises, targetLabel, orderDays, dayOrderIndex, cycleTodayKey, cycleShortLabel, type PlanDay } from '@/lib/plan'
 import { buildAdaptiveSession, type RecoverySnapshot, type RecentWorkout } from '@/lib/adaptiveCoach'
+import type { WorkoutLog } from '@/store/types'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}` }
 const todayDateStr = () => { const n = new Date(); return `${n.getDate()} ${MONTHS[n.getMonth()]} ${n.getFullYear()}` }
+const sessionLocalDate = (log: WorkoutLog) => {
+  if (!log.startedAt) return log.date
+  const date = new Date(log.startedAt)
+  if (Number.isNaN(date.getTime())) return log.date
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
 const phaseName = (w: number) => (w <= 4 ? 'Foundation' : w <= 8 ? 'Strength & Skill' : 'Consolidation')
 
 export default function TodayWorkout() {
@@ -36,6 +43,7 @@ export default function TodayWorkout() {
   const [error, setError] = useState<string | null>(null)
   const [recoveryEntries, setRecoveryEntries] = useState<RecoverySnapshot[]>([])
   const [recentWorkouts, setRecentWorkouts] = useState<RecentWorkout[]>([])
+  const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
   const [sel, setSel] = useState<string>('')
   const [wm, setWm] = useState<{ open: boolean; startId?: string; mode?: 'adaptive' | 'full' }>({ open: false })
 
@@ -54,7 +62,9 @@ export default function TodayWorkout() {
       const bundle: TodayCache = { plan: planRes.plan as PlanDay[], dayDone: dc.dayDone ?? {}, currentWeek: prog.currentWeek ?? 1 }
       setPlan(bundle.plan); setDayDone(bundle.dayDone); setCurrentWeek(bundle.currentWeek)
       setRecoveryEntries((recovery.entries ?? []) as RecoverySnapshot[])
-      setRecentWorkouts((sessions.logs ?? []) as RecentWorkout[])
+      const logs = (sessions.logs ?? []) as WorkoutLog[]
+      setSessionLogs(logs)
+      setRecentWorkouts(logs as RecentWorkout[])
       cacheSet('today', bundle)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load workout.')
@@ -80,6 +90,9 @@ export default function TodayWorkout() {
   if (!dd) return <div className="animate-fade-in"><Card className="p-10"><EmptyState icon="ClipboardCheck" title="No plan yet" description="Build your cycle in the Plan Builder." /></Card></div>
 
   const selIso = todayISO()
+  const latestSession = sessionLogs
+    .filter((log) => log.dayKey === dd.key && sessionLocalDate(log) === selIso)
+    .sort((a, b) => (b.startedAt ?? b.date).localeCompare(a.startedAt ?? a.date))[0]
   const exIds = flattenExercises(dd).map((e) => e.id)
   const doneIds = (dayDone[selIso] ?? []).filter((id) => exIds.includes(id))
   const pct = exIds.length ? Math.round((doneIds.length / exIds.length) * 100) : 0
@@ -236,10 +249,14 @@ export default function TodayWorkout() {
 
       <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
         <div>
-          <h2 className="text-sm font-semibold text-white">Workout preview</h2>
-          <p className="mt-0.5 text-xs text-muted">Targets shown here reflect the adaptive option.</p>
+          <h2 className="text-sm font-semibold text-white">{latestSession ? 'Session results' : 'Workout preview'}</h2>
+          <p className="mt-0.5 text-xs text-muted">{latestSession ? 'Your recorded sets beside the targets used for this session.' : 'Targets shown here reflect the adaptive option.'}</p>
         </div>
-        <Badge tone={coach.changes.length ? 'lime' : 'muted'}>{coach.changes.length ? 'Adaptive targets' : 'Plan as written'}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          {latestSession && <Badge tone="lime">{latestSession.title} · {latestSession.totalSets} sets · {Math.floor(latestSession.durationSeconds / 60)} min</Badge>}
+          <Badge tone={coach.changes.length ? 'lime' : 'muted'}>{coach.changes.length ? 'Adaptive targets' : 'Plan as written'}</Badge>
+          {latestSession && <Link to="/history" className="inline-flex h-7 items-center gap-1 text-[11px] font-semibold text-lime hover:underline">All history<Icons.ChevronRight size={13} /></Link>}
+        </div>
       </div>
 
       {/* sections */}
@@ -257,8 +274,18 @@ export default function TodayWorkout() {
               <ul className="min-w-0 divide-y divide-line">
                 {s.exercises.map((e) => {
                   const done = (dayDone[selIso] ?? []).includes(e.id)
+                  const logged = latestSession?.exercises.find((item) => item.exerciseId === e.id || item.name.trim().toLowerCase() === e.name.trim().toLowerCase())
+                  const actualSets = logged?.sets.filter((set) => set.done) ?? []
+                  const actualLabel = actualSets.map((set) => {
+                    if (logged?.metric === 'hold' || logged?.metric === 'duration') return `${set.holdSeconds ?? 0}s`
+                    if (logged?.metric === 'distance') return `${set.reps ?? 0} km`
+                    return `${set.reps ?? 0} reps`
+                  }).join(' · ')
+                  const recordedTarget = logged
+                    ? `${logged.targetSets ?? e.sets} × ${logged.metric === 'hold' || logged.metric === 'duration' ? `${logged.targetHold ?? e.holdSeconds ?? '—'} sec` : logged.targetReps ?? e.reps ?? '—'}`
+                    : ''
                   return (
-                    <li key={e.id} className={`flex min-w-0 items-center gap-2 overflow-hidden px-3 py-2.5 sm:gap-3 sm:px-4 ${done ? 'opacity-60' : ''}`}>
+                    <li key={e.id} className={`flex min-w-0 items-center gap-2 overflow-hidden px-3 py-2.5 sm:gap-3 sm:px-4 ${done && !latestSession ? 'opacity-60' : ''}`}>
                       <button disabled={coachLoading} onClick={() => setWm({ open: true, startId: e.id, mode: 'adaptive' })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600 disabled:cursor-wait disabled:opacity-60" aria-label={`Start adaptive session at ${e.name}`}>
                         {e.imageUrl
                           // eslint-disable-next-line @next/next/no-img-element
@@ -266,9 +293,15 @@ export default function TodayWorkout() {
                           : <span className="flex h-full w-full items-center justify-center text-muted-soft"><Icons.Dumbbell size={16} /></span>}
                       </button>
                       <div className="min-w-0 flex-1">
-                        <div className={`truncate text-sm font-medium text-white ${done ? 'line-through' : ''}`}>{e.name}</div>
+                        <div className={`truncate text-sm font-medium text-white ${done && !latestSession ? 'line-through' : ''}`}>{e.name}</div>
                         <div className="mt-0.5 flex min-w-0 flex-wrap gap-x-1 text-[11px] text-muted">
-                          <span>{e.sets} × {targetLabel(e)}{e.restSeconds ? ` · rest ${e.restSeconds}s` : ''}</span>
+                          {latestSession ? (
+                            <>
+                              <span>Target: {recordedTarget || `${e.sets} × ${targetLabel(e)}`}</span>
+                              <span className="text-white/25">·</span>
+                              <span className={actualSets.length ? 'font-semibold text-lime' : 'text-muted'}>{actualSets.length ? `You did ${actualSets.length} ${actualSets.length === 1 ? 'set' : 'sets'}: ${actualLabel}` : logged?.skipped ? 'Skipped' : 'No sets logged'}</span>
+                            </>
+                          ) : <span>{e.sets} × {targetLabel(e)}{e.restSeconds ? ` · rest ${e.restSeconds}s` : ''}</span>}
                           {e.skillTag && <span className="text-lime/80 sm:hidden">· {e.skillTag}</span>}
                         </div>
                       </div>
