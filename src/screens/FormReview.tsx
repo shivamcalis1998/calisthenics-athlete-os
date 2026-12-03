@@ -12,9 +12,16 @@ type Frame = { points: Point[]; elbow: number; hip: number; knee: number }
 const STORE = 'athlete-os-form-reviews-v1'
 const EDGES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32]]
 
-function angle(a: Point, b: Point, c: Point) {
-  const ab = Math.atan2(a.y - b.y, a.x - b.x), cb = Math.atan2(c.y - b.y, c.x - b.x)
-  return Math.abs(((ab - cb) * 180 / Math.PI + 360) % 360 - 180)
+function jointAngle(points: Point[], ids: number[], aspect: number) {
+  for (const side of [0, 1]) {
+    const [a,b,c] = ids.map(id => points[id + side])
+    if (![a,b,c].every(p => p && (p.visibility ?? 1) >= 0.35 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) continue
+    const ax = (a.x-b.x)*aspect, ay = a.y-b.y
+    const cx = (c.x-b.x)*aspect, cy = c.y-b.y
+    const length = Math.hypot(ax,ay)*Math.hypot(cx,cy)
+    if (length > 0) return Math.acos(Math.max(-1, Math.min(1, (ax*cx+ay*cy)/length))) * 180 / Math.PI
+  }
+  return NaN
 }
 function localReviews(): Review[] { try { return JSON.parse(localStorage.getItem(STORE) || '[]') as Review[] } catch { return [] } }
 function FormReviewInner() {
@@ -66,6 +73,7 @@ function FormReviewInner() {
     setBusy(true); setError(''); setResult(null)
     let detector: { detectForVideo: (video: HTMLVideoElement, time: number) => { landmarks?: Point[][] }; close: () => void } | undefined
     try {
+      if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') throw new Error('Choose a workout video. SVG drawings cannot be used to review movement.')
       if (file.size > 150 * 1024 * 1024) throw new Error('Choose a video under 150 MB.')
       await new Promise<void>((resolve, reject) => { if (video.readyState >= 1) resolve(); else { video.onloadedmetadata = () => resolve(); video.onerror = () => reject(new Error('This video could not be opened.')) } })
       if (!Number.isFinite(video.duration) || video.duration < 1) throw new Error('Choose a video at least one second long.')
@@ -87,16 +95,29 @@ function FormReviewInner() {
           video.addEventListener('seeked', done, { once: true }); video.currentTime = seekTo
         })
         const points = detector?.detectForVideo(video, Math.round(time * 1000)).landmarks?.[0]
-        if (!points || points.length < 29 || [11,13,15,23,25,27].some(id => (points[id].visibility ?? 1) < 0.35)) continue
-        frames.push({ points, elbow: angle(points[11], points[13], points[15]), hip: angle(points[11], points[23], points[27]), knee: angle(points[23], points[25], points[27]) })
+        if (!points) continue
+        const aspect = video.videoWidth / video.videoHeight
+        const elbow = jointAngle(points,[11,13,15],aspect)
+        const hip = jointAngle(points,[11,23,27],aspect)
+        const knee = jointAngle(points,[23,25,27],aspect)
+        if ([elbow,hip,knee].some(Number.isFinite)) {
+          frames.push({points,elbow,hip,knee})
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+        }
       }
-      if (frames.length < 3) throw new Error('I could not see a full body clearly. Place the camera farther back and keep your body in frame.')
       const lower = (s: string) => s.toLowerCase(), name = lower(exercise)
       const isLeg = /squat|lunge|split|step-up|pistol|leg/.test(name), primary = isLeg ? frames.map(f => f.knee) : frames.map(f => f.elbow)
+      const frogHold = /frog[ -]?stand/i.test(name)
+      if (frogHold && !frames.some(f => Number.isFinite(f.elbow) || Number.isFinite(f.knee))) throw new Error('For frog stand, include one arm from shoulder to wrist or one tucked leg from hip to ankle.')
+      if (!frames.length) throw new Error(isLeg ? 'For this review, include one hip, knee and ankle on the same side.' : 'For this review, include a shoulder, elbow and wrist on either side, or show your torso and legs.')
       let reps = 0, low = false
-      for (const value of primary) { if (value < 105) low = true; if (low && value > 150) { reps++; low = false } }
+      for (const value of frogHold ? [] : primary) { if (!Number.isFinite(value)) { low = false; continue } if (value < 105) low = true; if (low && value > 150) { reps++; low = false } }
       const avg = (values: number[]) => Math.round(values.reduce((a,b) => a+b, 0) / values.length)
-      const metrics = { reps, elbowAngle: avg(frames.map(f => f.elbow)), torsoLine: avg(frames.map(f => f.hip)), kneeAngle: avg(frames.map(f => f.knee)), visibleFrames: frames.length }
+      const metrics: Record<string,number> = { reps, holdReview: Number(frogHold), visibleFrames: frames.length, repFrames: primary.filter(Number.isFinite).length }
+      for (const [key,values] of Object.entries({ elbowAngle: frames.map(f=>f.elbow), torsoLine: frames.map(f=>f.hip), kneeAngle: frames.map(f=>f.knee) })) {
+        const measured = values.filter(Number.isFinite)
+        if (measured.length) metrics[key] = avg(measured)
+      }
       const instructionLines = instructions.split(/[\n.!?]+/).map(line => line.trim()).filter(line => line.length > 12)
       const measurable = new Set<string>()
       for (const line of instructionLines) {
@@ -110,14 +131,21 @@ function FormReviewInner() {
         if (isLeg) measurable.add('knee')
       }
       const cues: string[] = []
-      if (measurable.has('torso')) cues.push(metrics.torsoLine >= 155 ? 'Torso line stayed fairly straight in the visible frames.' : 'Your hips and shoulders moved out of line; brace your core and keep a straighter body line.')
-      if (measurable.has('elbow')) cues.push(metrics.elbowAngle <= 115 ? 'A clear elbow bend appeared; finish each rep with a controlled extension.' : 'The clip shows limited elbow bend. Check that the camera captures the full range of each rep.')
-      if (measurable.has('knee')) cues.push(metrics.kneeAngle <= 110 ? 'Good knee bend was visible; keep it controlled and aligned with your foot.' : 'Knee bend looked shallow in this side view; review your target depth and keep the knee tracking over the foot.')
+      if (measurable.has('torso') && metrics.torsoLine != null) cues.push(metrics.torsoLine >= 155 ? 'Torso line stayed fairly straight in the visible frames.' : 'Your hips and shoulders moved out of line; brace your core and keep a straighter body line.')
+      if (measurable.has('elbow') && metrics.elbowAngle != null) cues.push(metrics.elbowAngle <= 115 ? 'A clear elbow bend appeared; finish each rep with a controlled extension.' : 'The clip shows limited elbow bend. Check that the camera captures the full range of each rep.')
+      if (measurable.has('knee') && metrics.kneeAngle != null) cues.push(metrics.kneeAngle <= 110 ? 'Good knee bend was visible; keep it controlled and aligned with your foot.' : 'Knee bend looked shallow in this side view; review your target depth and keep the knee tracking over the foot.')
+      if (frogHold) {
+        cues.length = 0
+        for (const joint of ['elbow', 'knee'] as const) {
+          const angles = frames.map(frame => frame[joint]).filter(Number.isFinite)
+          if (angles.length) cues.push('Visible ' + joint + ' angle ranged from ' + Math.round(Math.min(...angles)) + String.fromCharCode(176) + ' to ' + Math.round(Math.max(...angles)) + String.fromCharCode(176) + ' across ' + angles.length + ' sampled frames.')
+        }
+      }
       const unsupported = instructionLines.filter(line => !/back|straight|body line|hips|core|hollow|arch|torso|elbow|arm|lockout|extension|range of motion|knee|squat|lunge/i.test(line)).slice(0, 2)
-      for (const line of unsupported) cues.push(`Manual cue: “${line}” is saved, but this camera view does not measure it yet.`)
+      for (const line of frogHold ? [] : unsupported) cues.push(`Manual cue: “${line}” is saved, but this camera view does not measure it yet.`)
       if (!cues.length) cues.push('This clip did not include a cue the current landmark checks can measure. Try clearer instructions about torso alignment, elbow range, or knee bend.')
       const f = frames[frames.length - 1]
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height); ctx.strokeStyle = '#c9e500'; ctx.fillStyle = '#c9e500'; ctx.lineWidth = Math.max(2, canvas.width / 220)
+      ctx.strokeStyle = '#c9e500'; ctx.fillStyle = '#c9e500'; ctx.lineWidth = Math.max(2, canvas.width / 220)
       for (const [a,b] of EDGES) { if ((f.points[a].visibility ?? 1) < .35 || (f.points[b].visibility ?? 1) < .35) continue; ctx.beginPath(); ctx.moveTo(f.points[a].x * canvas.width, f.points[a].y * canvas.height); ctx.lineTo(f.points[b].x * canvas.width, f.points[b].y * canvas.height); ctx.stroke() }
       for (const p of f.points) { if ((p.visibility ?? 1) < .35) continue; ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, Math.max(2, canvas.width / 180), 0, Math.PI * 2); ctx.fill() }
       const review: Review = { id: crypto.randomUUID(), exercise: exercise.trim() || 'Exercise', instructions, createdAt: new Date().toISOString(), reps, cues, metrics }
@@ -140,9 +168,9 @@ function FormReviewInner() {
         {url && <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-black"><video ref={videoRef} src={url} controls playsInline className="max-h-[420px] w-full object-contain"/><canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${result ? 'block' : 'hidden'}`} /></div>}
         <button onClick={() => void analyze()} disabled={!file || busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 text-sm font-bold text-ink-900 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <><Icons.Activity size={17} className="animate-pulse"/>Analyzing body position…</> : <><Icons.Sparkles size={17}/>Analyze form</>}</button>
         {error && <p role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
-        {result && <section className="rounded-xl border border-lime/20 bg-lime/[.06] p-4"><div className="flex items-center justify-between gap-3"><h2 className="font-bold text-white">{result.exercise} review</h2><span className="rounded-full bg-lime/10 px-2.5 py-1 text-xs font-semibold text-lime">{result.reps} reps detected</span></div><ul className="mt-3 space-y-2">{result.cues.map(c => <li key={c} className="flex gap-2 text-sm leading-relaxed text-[#DDE0E1]"><Icons.CheckCircle2 size={16} className="mt-0.5 shrink-0 text-lime"/>{c}</li>)}</ul><p className="mt-3 text-[11px] text-muted">Average elbow angle {result.metrics.elbowAngle}° · torso line {result.metrics.torsoLine}° · {result.metrics.visibleFrames} clear frames</p>{saveMessage && <p className="mt-2 text-[11px] text-muted">{saveMessage}</p>}</section>}
+        {result && <section className="rounded-xl border border-lime/20 bg-lime/[.06] p-4"><div className="flex items-center justify-between gap-3"><h2 className="font-bold text-white">{result.exercise} review</h2><span className="rounded-full bg-lime/10 px-2.5 py-1 text-xs font-semibold text-lime">{result.metrics.holdReview ? 'Hold review' : result.metrics.repFrames < 3 ? 'Rep count unavailable' : result.reps + ' reps detected'}</span></div><ul className="mt-3 space-y-2">{result.cues.map(c => <li key={c} className="flex gap-2 text-sm leading-relaxed text-[#DDE0E1]"><Icons.CheckCircle2 size={16} className="mt-0.5 shrink-0 text-lime"/>{c}</li>)}</ul><p className="mt-3 text-[11px] text-muted">{Object.entries({Elbow: result.metrics.elbowAngle, Torso: result.metrics.torsoLine, Knee: result.metrics.kneeAngle}).filter(([,v]) => v != null).map(([label,v]) => label + ' ' + v + String.fromCharCode(176)).join(' / ')} / {result.metrics.visibleFrames} measured frames</p>{saveMessage && <p className="mt-2 text-[11px] text-muted">{saveMessage}</p>}</section>}
       </Card>
-      <Card className="p-4 sm:p-5"><div className="mb-4 flex items-center gap-2"><Icons.History size={17} className="text-lime"/><h2 className="font-bold text-white">Recent reviews</h2></div>{reviews.length ? <div className="space-y-2">{reviews.slice(0,8).map(r => <article key={r.id} className="rounded-xl border border-white/[.07] bg-white/[.025] p-3"><div className="flex items-center justify-between gap-3"><b className="truncate text-sm text-white">{r.exercise}</b><span className="shrink-0 text-[10px] text-muted">{new Date(r.createdAt).toLocaleDateString()}</span></div><p className="mt-1 text-xs text-muted">{r.reps} reps detected · {r.metrics.visibleFrames ?? 0} clear frames</p><p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#C8CCCE]">{r.cues[0]}</p></article>)}</div> : <p className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-muted">Completed reviews will show here.</p>}<p className="mt-4 text-[11px] leading-relaxed text-muted">Your video is analyzed locally and is not uploaded. Review history stores exercise, instructions, cues, and summary measurements.</p></Card>
+      <Card className="p-4 sm:p-5"><div className="mb-4 flex items-center gap-2"><Icons.History size={17} className="text-lime"/><h2 className="font-bold text-white">Recent reviews</h2></div>{reviews.length ? <div className="space-y-2">{reviews.slice(0,8).map(r => <article key={r.id} className="rounded-xl border border-white/[.07] bg-white/[.025] p-3"><div className="flex items-center justify-between gap-3"><b className="truncate text-sm text-white">{r.exercise}</b><span className="shrink-0 text-[10px] text-muted">{new Date(r.createdAt).toLocaleDateString()}</span></div><p className="mt-1 text-xs text-muted">{r.metrics.holdReview ? 'Hold review' : r.metrics.repFrames < 3 ? 'Rep count unavailable' : r.reps + ' reps detected'} · {r.metrics.visibleFrames ?? 0} clear frames</p><p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#C8CCCE]">{r.cues[0]}</p></article>)}</div> : <p className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-muted">Completed reviews will show here.</p>}<p className="mt-4 text-[11px] leading-relaxed text-muted">Your video is analyzed locally and is not uploaded. Review history stores exercise, instructions, cues, and summary measurements.</p></Card>
     </div>
   </div>
 }
