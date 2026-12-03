@@ -134,26 +134,6 @@ export default function TodayWorkout() {
         </div>
       </div>
 
-      <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
-            <button disabled={coachLoading || dayCount(dd) === 0} onClick={() => setWm({ open: true, mode: 'adaptive' })}
-              className="group flex min-h-[62px] items-center gap-3 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 px-4 py-3 text-left text-ink-900 shadow-go transition hover:-translate-y-px hover:brightness-105 disabled:cursor-wait disabled:opacity-60">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-black/10"><Icons.Sparkles size={18} /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold">Start Adaptive Workout</span>
-                <span className="mt-0.5 block text-[11px] font-medium text-ink-900/75">Use today&apos;s coach recommendations</span>
-              </span>
-              <Icons.ArrowRight size={17} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
-            </button>
-            <button disabled={coachLoading || dayCount(dd) === 0} onClick={() => setWm({ open: true, mode: 'full' })}
-              className="group flex min-h-[62px] items-center gap-3 rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-white transition hover:border-white/20 hover:bg-white/[0.06] disabled:cursor-wait disabled:opacity-60">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.07] text-muted"><Icons.Dumbbell size={17} /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold">Start Full Workout</span>
-                <span className="mt-0.5 block text-[11px] text-muted">Follow your original plan</span>
-              </span>
-              <Icons.ArrowRight size={17} className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
-            </button>
-          </div>
       {/* day strip */}
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
         {orderDays(plan).map((d) => {
@@ -169,6 +149,29 @@ export default function TodayWorkout() {
           )
         })}
       </div>
+
+      {dayCount(dd) === 0 ? <p className="mb-4 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-muted">Rest day selected. Choose a training day above to start a workout.</p> : (
+        <div className="mb-4 grid gap-2.5 sm:grid-cols-2">
+          <button onClick={() => setWm({ open: true, mode: 'adaptive' })}
+            className="group flex min-h-[62px] items-center gap-3 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 px-4 py-3 text-left text-ink-900 shadow-go transition hover:-translate-y-px hover:brightness-105">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-black/10"><Icons.Sparkles size={18} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold">Start Adaptive Workout</span>
+              <span className="mt-0.5 block text-[11px] font-medium text-ink-900/75">{coachLoading ? 'Start now · recovery adjustments are loading' : 'Use today’s coach recommendations'}</span>
+            </span>
+            <Icons.ArrowRight size={17} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
+          </button>
+          <button onClick={() => setWm({ open: true, mode: 'full' })}
+            className="group flex min-h-[62px] items-center gap-3 rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-white transition hover:border-white/20 hover:bg-white/[0.06]">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.07] text-muted"><Icons.Dumbbell size={17} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">Start Full Workout</span>
+              <span className="mt-0.5 block text-[11px] text-muted">Follow your original plan</span>
+            </span>
+            <Icons.ArrowRight size={17} className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
+          </button>
+        </div>
+      )}
 
       {/* hero summary */}
       <Card className="mb-4 flex flex-col items-start gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -293,7 +296,7 @@ export default function TodayWorkout() {
                     : ''
                   return (
                     <li key={e.id} className={`flex min-w-0 items-center gap-2 overflow-hidden px-3 py-2.5 sm:gap-3 sm:px-4 ${done && !latestSession ? 'opacity-60' : ''}`}>
-                      <button disabled={coachLoading} onClick={() => setWm({ open: true, startId: e.id, mode: 'adaptive' })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600 disabled:cursor-wait disabled:opacity-60" aria-label={`Start adaptive session at ${e.name}`}>
+                      <button onClick={() => setWm({ open: true, startId: e.id, mode: 'adaptive' })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600" aria-label={`Start adaptive session at ${e.name}`}>
                         <ExerciseMedia media={planExerciseVisualMedia(e)} title={e.name} movementPattern={e.movementPattern} compact className="h-full w-full" />
                       </button>
                       <div className="min-w-0 flex-1">

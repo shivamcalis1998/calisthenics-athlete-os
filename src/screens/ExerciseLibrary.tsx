@@ -1,5 +1,6 @@
 'use client'
 
+import { combineForm, formLabel } from '@/lib/formHistory'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -76,6 +77,14 @@ export default function ExerciseLibrary() {
   const [preparing, setPreparing] = useState(false)
   const [lastSession, setLastSession] = useState<WorkoutLog | null>(null)
   const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
+  const practice = useMemo(() => {
+    const byName = new Map<string, ReturnType<typeof combineForm>>()
+    for (const log of sessionLogs) for (const ex of log.exercises) {
+      const key = ex.name.trim().toLowerCase()
+      byName.set(key, combineForm([byName.get(key), ex.form]))
+    }
+    return byName
+  }, [sessionLogs])
   const [progressionUpdates, setProgressionUpdates] = useState<string[]>([])
   const [trackedSkills, setTrackedSkills] = useState<string[]>([])
   const [progressionBaseline, setProgressionBaseline] = useState<Record<string, boolean[]>>({})
@@ -325,7 +334,7 @@ export default function ExerciseLibrary() {
             const target = item.metric === 'hold' || item.metric === 'duration' ? `${item.targetHold ?? '—'} sec` : item.targetReps ?? '—'
             return <div key={`${item.exerciseId}-${index}`} className="rounded-xl border border-line bg-ink-800/45 px-3 py-2.5">
               <p className="truncate text-xs font-semibold text-white">{item.name}</p>
-              <p className="mt-1 text-[10px] text-muted">Target: {item.targetSets ?? '—'} × {target}</p>
+              <p className="mt-1 text-[10px] text-muted">{item.form && <>{formLabel(item.form)} · </>}Target: {item.targetSets ?? '—'} × {target}</p>
               <p className="mt-1 text-[11px] font-medium text-lime">Done: {performed.length ? performed.map((set) => item.metric === 'hold' || item.metric === 'duration' ? `${set.holdSeconds ?? 0}s` : `${set.reps ?? 0} reps`).join(' · ') : 'No sets logged'}</p>
             </div>
           })}
@@ -346,7 +355,7 @@ export default function ExerciseLibrary() {
                 <div className="flex items-start justify-between gap-3">
                   <Link href={`/exercises/${encodeURIComponent(exercise.id)}${filterQuery ? `?${filterQuery}` : ''}`} className="flex min-w-0 flex-1 items-start gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-lime/50">
                     <ExerciseMedia media={exercisePrimaryVisual(exercise)} title={exercise.name} movementPattern={exercise.movement_pattern} preferPose={isAdvancedSkillExercise(exercise.name, exercise.difficulty, exercise.categories)} compact className="h-12 w-12 shrink-0 rounded-xl border border-line" />
-                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-white">{exercise.name}</span><span className="mt-0.5 block truncate text-xs text-muted">{(exercise.categories ?? [exercise.category]).join(' · ')}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-white">{exercise.name}</span><span className="mt-0.5 block truncate text-xs text-muted">{formLabel(practice.get(exercise.name.trim().toLowerCase()))}</span><span className="block text-xs text-muted">{(exercise.categories ?? [exercise.category]).join(' · ')}</span></span>
                     <Icons.ArrowRight size={16} className="mt-1 shrink-0 text-muted-soft" />
                   </Link>
                   <button type="button" onClick={() => toggleSelected(exercise.id)} aria-pressed={selected} aria-label={`${selected ? 'Remove' : 'Add'} ${exercise.name} ${selected ? 'from' : 'to'} workout`} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${selected ? 'border-lime/40 bg-lime text-ink-900' : 'border-line bg-ink-700 text-muted hover:border-lime/40 hover:text-lime'}`}>

@@ -6,6 +6,7 @@
 // (/api/bootstrap). Records logged here — and PRs auto-logged by the workout
 // trainer — all show up together.
 // ============================================================================
+import { formLabel, type FormTotals } from '@/lib/formHistory'
 import { useCallback, useEffect, useState } from 'react'
 import { PageHead, LineChart, BarChart, Gauge, type LinePt } from '@/components/osui'
 import { Stagger } from '@/components/motion'
@@ -46,6 +47,7 @@ const HIDDEN_METRIC_IDS = ['m-run1k', 'm-run5k', 'm-run10k', 'm-skip']
 const pace = (min: number, km: number) => (km ? `${Math.floor(min / km)}:${('0' + Math.round(((min / km) % 1) * 60)).slice(-2)} /km` : '—')
 
 export default function Progress() {
+  const [practice, setPractice] = useState<FormTotals>()
   type PCache = { defs: MDef[]; entries: MEntry[]; days: PDay[]; week: { completedDays: Record<string, boolean> } | null; runs: RunRow[]; skips: SkipRow[] }
   const c0 = cacheGet<PCache>('progress')
   const [defs, setDefs] = useState<MDef[]>(c0?.defs ?? [])
@@ -78,6 +80,7 @@ export default function Progress() {
   const load = useCallback(async () => {
     try {
       const data = await api.progress()
+      setPractice(data.form)
       // Built-in metrics + the user's custom per-exercise metrics so
       // auto-tracked exercises show here.
       // Hide the fixed per-distance run metrics — running is logged as km + min.
@@ -255,6 +258,7 @@ export default function Progress() {
       </div>
 
       <h2 className="sec-h">Analytics</h2>
+      <section className="card"><h3>Coach practice</h3><p>{formLabel(practice)}</p></section>
       <div className="mgrid">
         {miniDefs.map(([id, label]) => {
           const q = series(id, 'ALL')

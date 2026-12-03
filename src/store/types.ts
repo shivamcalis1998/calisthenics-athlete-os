@@ -103,6 +103,7 @@ export interface LoggedExercise {
   exerciseId: string
   name: string
   metric: ExerciseMetric
+  form?: import('@/lib/formHistory').FormTotals
   targetSets?: number
   targetReps?: string
   targetHold?: string

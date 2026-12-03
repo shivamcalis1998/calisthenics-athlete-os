@@ -1,5 +1,6 @@
 'use client'
 
+import { formLabel } from '@/lib/formHistory'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@/components/router'
 import { Icons } from '@/components/icons'
@@ -211,6 +212,7 @@ export default function WorkoutHistory() {
                   ))}
                 </div>
                 {ex.skipped && <p className="mt-2 text-[11px] font-medium text-amber-300">Not completed</p>}
+                {ex.form && <p className="text-xs text-lime">{formLabel(ex.form)}</p>}
                 {ex.notes && <p className="mt-1.5 text-[11px] italic text-muted">{ex.notes}</p>}
                     </>
                   )

@@ -6,6 +6,7 @@
 // record, progress %, notes, visual and history — or delete the skill.
 // Saving replaces the whole skills array (how /api/skills PUT works).
 // ============================================================================
+import { combineForm, formLabel } from '@/lib/formHistory'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useNavigate } from '@/components/router'
 import { api } from '@/lib/api/client'
@@ -101,6 +102,11 @@ export default function SkillDetail() {
     || (exercise.skill_tags ?? []).includes(id)
     || exercise.skill_tag === id
     || (skill?.stepExerciseIds ?? []).includes(exercise.id)), [catalogExercises, id, skill?.stepExerciseIds])
+  const skillForm = useMemo(() => {
+    const names = new Set(skillExercises.map(e => exerciseKey(e.name)))
+    const ids = new Set(skillExercises.map(e => e.id))
+    return combineForm(sessionLogs.flatMap(log => log.exercises.filter(e => ids.has(e.exerciseId ?? '') || names.has(exerciseKey(e.name))).map(e => e.form)))
+  }, [sessionLogs, skillExercises])
   const exerciseUsage = useMemo(() => skillExercises.map((exercise) => {
     const matches = sessionLogs.flatMap((log) => {
       const logged = log.exercises.filter((item) => item.exerciseId === exercise.id || exerciseKey(item.name) === exerciseKey(exercise.name))
@@ -293,6 +299,7 @@ export default function SkillDetail() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-[28px]">{skill.name}</h1>
+          <p className="text-xs text-lime">Linked exercise practice · {formLabel(skillForm)}</p>
           <p className="mt-1 text-sm text-muted">{skill.steps[cur] ?? 'All steps complete'} · {progressPct}% progress</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

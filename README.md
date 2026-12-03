@@ -73,6 +73,10 @@ Restart `npm run dev` — the **Continue with Google** button is now live.
 
 ## How data flows
 
+To enable cloud-synced Form Coach review history, run [`supabase/schema/27_form_reviews.sql`](supabase/schema/27_form_reviews.sql) in Supabase SQL Editor. Uploaded review clips are analyzed in the browser and are not stored. Live workout coaching sends periodic camera frames to Gemini while its camera switch is on; those frames are not stored by this app.
+
+Live AI coaching in the workout trainer uses a Gemini API key. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), add it as `GEMINI_API_KEY` in `.env.local`, and restart the dev server. The free tier has usage limits and Google may use submitted frames to improve its products. The trainer sends one camera frame about every eight seconds while the coach is on.
+
 - **Auth:** Supabase Auth (Google OAuth) with cookie sessions (`@supabase/ssr`).
   `middleware.ts` refreshes the session and protects routes server-side.
 - **Per-user data:** the whole training state is stored as one JSONB row in
@@ -102,7 +106,7 @@ Restart `npm run dev` — the **Continue with Google** button is now live.
 ## Modules
 
 Dashboard · Today's Workout (interactive trainer with working rest timer + PR
-detection) · Training Plan (editable 12-week split) · Skills Lab (7 skills,
+detection) · Form Coach (live camera feedback during a workout) · Training Plan (editable 12-week split) · Skills Lab (7 skills,
 progressions) · Progress Tracker (27 metrics, charts) · Nutrition (macros, meals,
 Indian food DB) · Cardio (running + skipping) · Recovery (readiness + overtraining
 caution) · 12-Week Programme · Long-Term Roadmap · Academy Planner · Settings

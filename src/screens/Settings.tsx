@@ -1,5 +1,6 @@
 'use client'
 
+import { AIProviderSettings } from '@/components/AIProviderSettings'
 import { useState } from 'react'
 import { useStore } from '@/store/useStore'
 import { useAuth, signOut } from '@/store/useAuth'
@@ -75,6 +76,7 @@ export default function Settings() {
   return (
     <Stagger className="pb-16">
       <PageHeader title="Settings" subtitle="Your account, profile and data." />
+      <AIProviderSettings />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Account */}

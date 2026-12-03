@@ -1,4 +1,5 @@
 // Complete Progress screen payload without loading unrelated app history.
+import { combineForm, type FormTotals } from '@/lib/formHistory'
 import { withUser, json, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
@@ -16,7 +17,7 @@ function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
 
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
-    const [metricDefs, customDefs, entries, days, exercises, settings, programme, programmeDays, runs, skips] = await Promise.all([
+    const [metricDefs, customDefs, entries, days, exercises, settings, programme, programmeDays, runs, skips, practice] = await Promise.all([
       supabase.from('metric_catalog').select('id,label,unit,sort').order('sort'),
       supabase.from('user_metric_defs').select('id,label,unit').eq('user_id', userId),
       supabase.from('metric_entries').select('id,metric_id,date,value').eq('user_id', userId).order('date'),
@@ -27,6 +28,7 @@ export async function GET() {
       supabase.from('user_programme_days').select('week,day_key,status').eq('user_id', userId),
       supabase.from('runs').select('id,date,distance_km,duration_min').eq('user_id', userId).order('date', { ascending: false }),
       supabase.from('skips').select('id,date,skips,duration_min').eq('user_id', userId).order('date', { ascending: false }),
+      supabase.from('logged_exercises').select('form_summary').eq('user_id', userId).not('form_summary', 'is', null),
     ])
     const currentWeek = (must(settings) as any)?.current_week ?? 1
     const daysByWeek = groupBy(must(programmeDays) as any[], (row) => String(row.week))
@@ -37,6 +39,7 @@ export async function GET() {
     }
     const exercisesByDay = groupBy(must(exercises) as any[], (row) => row.day_key)
     return json({
+      form: combineForm((practice.data ?? []).map(row => row.form_summary as FormTotals)),
       metricDefs: must(metricDefs), customMetricDefs: must(customDefs),
       entries: (must(entries) as any[]).map((row) => ({ id: row.id, metricId: row.metric_id, date: row.date, value: Number(row.value) })),
       days: (must(days) as any[]).map((row) => ({

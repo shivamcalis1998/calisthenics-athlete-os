@@ -4,6 +4,7 @@
 // POST   /api/sessions { log }   — save a finished session (log + exercises + sets)
 // DELETE /api/sessions?id=<id>   — delete a log (exercises & sets cascade)
 // ============================================================================
+import { combineForm } from '@/lib/formHistory'
 import { withUser, json, readJson, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
@@ -48,7 +49,7 @@ export async function GET() {
             exerciseId: e.exercise_id, name: e.name, metric: e.metric,
             targetSets: e.target_sets ?? note.targetSets,
             targetReps: e.target_reps ?? undefined, targetHold: e.target_hold ?? undefined,
-            notes: note.notes, skipped: e.skipped,
+            form: e.form_summary ?? undefined, notes: note.notes, skipped: e.skipped,
             sets: (setsByExercise.get(e.id) ?? []).map((s) => ({
               reps: s.reps ?? undefined, weightKg: s.weight_kg ?? undefined,
               holdSeconds: s.hold_seconds ?? undefined, rpe: s.rpe ?? undefined, done: s.done,
@@ -83,6 +84,7 @@ export async function POST(req: Request) {
     const exercises = (log.exercises ?? []) as any[]
     const exerciseRows = exercises.map((e, i) => ({
       user_id: userId, log_id: logId, sort: i + 1, exercise_id: e.exerciseId ?? null,
+      ...(e.form ? { form_summary: combineForm([e.form]) } : {}),
       name: e.name, metric: e.metric, target_reps: e.targetReps ?? null,
       target_sets: e.targetSets ?? null, target_hold: e.targetHold ?? null, notes: e.notes ?? null, skipped: !!e.skipped,
     }))

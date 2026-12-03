@@ -10,6 +10,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: 'LayoutDashboard', group: 'main' },
   { to: '/today', label: "Today's Workout", icon: 'Flame', group: 'train' },
+  { to: '/form-review', label: 'Form Coach', icon: 'Activity', group: 'train' },
   { to: '/plan', label: 'Training Plan', icon: 'ClipboardList', group: 'train' },
   { to: '/skills', label: 'Skills Lab', icon: 'Sparkles', group: 'train' },
   { to: '/exercises', label: 'Exercise Library', icon: 'Dumbbell', group: 'train' },

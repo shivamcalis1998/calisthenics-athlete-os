@@ -1,5 +1,6 @@
 'use client'
 
+import { formLabel } from '@/lib/formHistory'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet } from '@/lib/cache'
@@ -44,7 +45,7 @@ export interface UsageUser {
 interface DayExercise { id: string; name: string; section?: string; done: boolean; completions: number; lastDate?: string | null }
 interface UsageSet { reps?: number | null; holdSeconds?: number | null; weightKg?: number | null; rpe?: number | null; done: boolean }
 interface UsageSessionExercise {
-  exerciseId?: string | null; name: string; metric: string; targetSets?: number | null
+  exerciseId?: string | null; name: string; metric: string; form?: import('@/lib/formHistory').FormTotals; targetSets?: number | null
   targetReps?: string | null; targetHold?: string | null; skipped?: boolean; sets: UsageSet[]
 }
 interface UsageSession {
@@ -323,6 +324,7 @@ function SessionExercise({ exercise }: { exercise: UsageSessionExercise }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-xs font-semibold text-white">{exercise.name}</div>
+          {exercise.form && <p className="text-xs text-lime">{formLabel(exercise.form)}</p>}
           <div className="mt-1 text-[11px] text-muted">Target: {targetSummary(exercise)}</div>
         </div>
         <Badge tone={exercise.skipped ? 'amber' : doneSets ? 'lime' : 'muted'}>
