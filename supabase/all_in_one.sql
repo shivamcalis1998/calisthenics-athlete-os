@@ -10,7 +10,7 @@
 
 -- ===== schema/00_extensions.sql =====
 -- ============================================================================
--- 00_extensions.sql — extensions + shared helper functions
+-- 00_extensions.sql â€” extensions + shared helper functions
 -- Run FIRST. Everything else depends on the helpers defined here.
 -- ============================================================================
 
@@ -44,7 +44,7 @@ $$;
 
 -- ===== schema/01_auth_profiles.sql =====
 -- ============================================================================
--- 01_auth_profiles.sql — login / identity / settings / athlete profile
+-- 01_auth_profiles.sql â€” login / identity / settings / athlete profile
 -- Depends on: 00_extensions.sql
 -- ============================================================================
 
@@ -165,7 +165,7 @@ create trigger on_auth_user_created
 
 -- ===== schema/02_catalog_exercises.sql =====
 -- ============================================================================
--- 02_catalog_exercises.sql — GLOBAL catalogs (shared, read-only to users)
+-- 02_catalog_exercises.sql â€” GLOBAL catalogs (shared, read-only to users)
 -- These replace the hard-coded lists so nothing lives in the app bundle:
 --   exercise_catalog   <- data/programme.ts exercises
 --   equipment_catalog  <- seed.ts DEFAULT_PROFILE.equipment options
@@ -219,7 +219,7 @@ create policy "objective_catalog read" on public.objective_catalog
 
 -- ===== schema/03_catalog_skills.sql =====
 -- ============================================================================
--- 03_catalog_skills.sql — GLOBAL skill catalog + progression ladders
+-- 03_catalog_skills.sql â€” GLOBAL skill catalog + progression ladders
 -- Replaces data/skills.ts. A skill has an ordered ladder of steps
 -- (the progression). Per-user progress lives in 09_skills.sql.
 -- Depends on: 00_extensions.sql
@@ -254,7 +254,7 @@ create policy "skill_catalog_steps read" on public.skill_catalog_steps
 
 -- ===== schema/04_catalog_nutrition.sql =====
 -- ============================================================================
--- 04_catalog_nutrition.sql — GLOBAL food catalog (baseline food database)
+-- 04_catalog_nutrition.sql â€” GLOBAL food catalog (baseline food database)
 -- Replaces data/foods.ts (DEFAULT_FOODS + QUICK_FOODS).
 -- Per-user custom foods + meals live in 11_nutrition.sql.
 -- Depends on: 00_extensions.sql
@@ -281,7 +281,7 @@ create policy "food_catalog read" on public.food_catalog
 
 -- ===== schema/05_catalog_metrics.sql =====
 -- ============================================================================
--- 05_catalog_metrics.sql — GLOBAL metric definitions (progress tracker)
+-- 05_catalog_metrics.sql â€” GLOBAL metric definitions (progress tracker)
 -- Replaces data/metrics.ts (DEFAULT_METRICS + category labels).
 -- Per-user logged values live in 10_metrics.sql.
 -- Depends on: 00_extensions.sql
@@ -314,7 +314,7 @@ create policy "metric_catalog read" on public.metric_catalog
 
 -- ===== schema/06_catalog_programme.sql =====
 -- ============================================================================
--- 06_catalog_programme.sql — GLOBAL templates for the 12-week programme,
+-- 06_catalog_programme.sql â€” GLOBAL templates for the 12-week programme,
 -- the default weekly plan, and roadmap milestones.
 -- Replaces data/programme.ts (buildProgramme + DEFAULT_PLAN) and
 -- seed.ts DEFAULT_MILESTONES. Per-user copies live in 07 / 14 / 15.
@@ -334,7 +334,7 @@ drop policy if exists "programme_template read" on public.programme_template;
 create policy "programme_template read" on public.programme_template
   for select to authenticated using (true);
 
--- Default weekly split — the 7 days.
+-- Default weekly split â€” the 7 days.
 create table if not exists public.plan_template_days (
   key       text primary key check (key in
             ('monday','tuesday','wednesday','thursday','friday','saturday','sunday')),
@@ -386,7 +386,7 @@ create policy "milestone_catalog read" on public.milestone_catalog
 
 -- ===== schema/07_training_plan.sql =====
 -- ============================================================================
--- 07_training_plan.sql — PER-USER editable weekly split
+-- 07_training_plan.sql â€” PER-USER editable weekly split
 -- Cloned from plan_template_* at onboarding, then freely edited by the user.
 -- Depends on: 00_extensions.sql, 01 (auth), 06 (templates)
 -- ============================================================================
@@ -443,7 +443,7 @@ create index if not exists user_plan_exercises_day_idx
 
 -- ===== schema/08_sessions.sql =====
 -- ============================================================================
--- 08_sessions.sql — PER-USER workout sessions (logs, sets, timing, counts)
+-- 08_sessions.sql â€” PER-USER workout sessions (logs, sets, timing, counts)
 -- Covers: completed workout logs, per-set reps/weight/hold/RPE, session
 -- timing (started/finished/duration), the in-progress active session, and
 -- per-day exercise completion ticks (the old `dayDone`).
@@ -602,7 +602,7 @@ create policy "day_completions self rw" on public.day_completions
 
 -- ===== schema/09_skills.sql =====
 -- ============================================================================
--- 09_skills.sql — PER-USER skill progress (Skills Lab)
+-- 09_skills.sql â€” PER-USER skill progress (Skills Lab)
 -- References the global skill_catalog; each user tracks pct, current rung,
 -- PR, note and a dated history. Users may override the ladder (user_skill_steps).
 -- Depends on: 00_extensions.sql, 01 (auth), 03 (skill_catalog)
@@ -664,7 +664,7 @@ create index if not exists skill_history_skill_idx
 
 -- ===== schema/10_metrics.sql =====
 -- ============================================================================
--- 10_metrics.sql — PER-USER progress tracker entries (+ custom metric defs)
+-- 10_metrics.sql â€” PER-USER progress tracker entries (+ custom metric defs)
 -- Logged values reference metric_catalog.id OR a user's own custom metric.
 -- Depends on: 00_extensions.sql, 01 (auth), 05 (metric_catalog)
 -- ============================================================================
@@ -706,7 +706,7 @@ create index if not exists metric_entries_metric_idx
 
 -- ===== schema/11_nutrition.sql =====
 -- ============================================================================
--- 11_nutrition.sql — PER-USER diet: targets, custom foods, meals, water
+-- 11_nutrition.sql â€” PER-USER diet: targets, custom foods, meals, water
 -- Catalog foods live in 04_catalog_nutrition.sql; meals snapshot macros so
 -- edits to a food never rewrite history.
 -- Depends on: 00_extensions.sql, 01 (auth)
@@ -784,7 +784,7 @@ create policy "water_entries self rw" on public.water_entries
 
 -- ===== schema/12_cardio.sql =====
 -- ============================================================================
--- 12_cardio.sql — PER-USER cardio & endurance (runs, skipping)
+-- 12_cardio.sql â€” PER-USER cardio & endurance (runs, skipping)
 -- Depends on: 00_extensions.sql, 01 (auth)
 -- ============================================================================
 
@@ -823,7 +823,7 @@ create index if not exists skips_date_idx on public.skips (user_id, date);
 
 -- ===== schema/13_recovery.sql =====
 -- ============================================================================
--- 13_recovery.sql — PER-USER recovery log (one entry per day, with history)
+-- 13_recovery.sql â€” PER-USER recovery log (one entry per day, with history)
 -- The old model stored a single RecObj; this makes it a dated series so
 -- readiness/sleep/soreness can be tracked over time (nothing static).
 -- Depends on: 00_extensions.sql, 01 (auth)
@@ -863,7 +863,7 @@ create policy "recovery_mobility self rw" on public.recovery_mobility
 
 -- ===== schema/14_programme.sql =====
 -- ============================================================================
--- 14_programme.sql — PER-USER 12-week programme progress
+-- 14_programme.sql â€” PER-USER 12-week programme progress
 -- The week scaffold (phase/deload/eval) is global (programme_template);
 -- here we store the user's per-week notes and per-day completed/missed ticks.
 -- Depends on: 00_extensions.sql, 01 (auth), 06 (programme_template)
@@ -903,7 +903,7 @@ create policy "user_programme_days self rw" on public.user_programme_days
 
 -- ===== schema/15_roadmap.sql =====
 -- ============================================================================
--- 15_roadmap.sql — PER-USER long-term roadmap milestone state
+-- 15_roadmap.sql â€” PER-USER long-term roadmap milestone state
 -- Milestone definitions are global (milestone_catalog); this stores whether
 -- the user has achieved each, when, and any note. Custom milestones allowed.
 -- Depends on: 00_extensions.sql, 01 (auth), 06 (milestone_catalog)
@@ -932,7 +932,7 @@ create trigger user_milestones_touch before update on public.user_milestones
 
 -- ===== schema/16_academy.sql =====
 -- ============================================================================
--- 16_academy.sql — PER-USER academy business planner
+-- 16_academy.sql â€” PER-USER academy business planner
 -- The old `acad` object split into: a single costs row + equipment, pricing
 -- levels, and launch-milestone child tables.
 -- Depends on: 00_extensions.sql, 01 (auth)
@@ -1004,9 +1004,9 @@ create policy "academy_milestones self rw" on public.academy_milestones
 
 -- ===== schema/17_provisioning.sql =====
 -- ============================================================================
--- 17_provisioning.sql — seed a brand-new user's own data from the catalogs
+-- 17_provisioning.sql â€” seed a brand-new user's own data from the catalogs
 -- Call once at onboarding:  select public.seed_user_defaults(auth.uid());
--- (exposed to the backend via RPC). Idempotent — safe to call again.
+-- (exposed to the backend via RPC). Idempotent â€” safe to call again.
 -- Depends on: all catalog (02-06) + per-user (07-16) tables.
 -- ============================================================================
 
@@ -1026,9 +1026,9 @@ begin
   insert into public.user_settings (user_id) values (uid)
     on conflict (user_id) do nothing;
 
-  -- NOTE: baselines are intentionally EMPTY here — they are the user's own
+  -- NOTE: baselines are intentionally EMPTY here â€” they are the user's own
   -- onboarding input, not canned defaults. Seeding fake values ('8-10 strict',
-  -- '120' handstand, '10 km in 50-60 min', …) made the dashboard show made-up
+  -- '120' handstand, '10 km in 50-60 min', â€¦) made the dashboard show made-up
   -- "current status". Onboarding fills these in; until then they read blank/0.
   insert into public.athlete_profile (
     user_id, name, height_cm, weight_kg, training_days_per_week, session_minutes,
@@ -1140,8 +1140,8 @@ grant execute on function public.seed_user_defaults(uuid) to authenticated;
 
 -- ===== schema/18_plan_sections.sql =====
 -- ============================================================================
--- 18_plan_sections.sql — day SECTIONS (Warm-up / Skill / Core…) + exercise images
--- Turns the flat plan into: day → sections[] → exercises[], fully editable,
+-- 18_plan_sections.sql â€” day SECTIONS (Warm-up / Skill / Coreâ€¦) + exercise images
+-- Turns the flat plan into: day â†’ sections[] â†’ exercises[], fully editable,
 -- plus a per-exercise image stored in Supabase Storage.
 -- Depends on: 06 (plan templates), 07 (user plan), 00 (helpers)
 -- ============================================================================
@@ -1194,7 +1194,7 @@ values ('exercise-images', 'exercise-images', true)
 on conflict (id) do nothing;
 
 -- Public read (images render via plain URL); writes limited to the owner's
--- own folder — files are stored under "<auth.uid()>/<filename>".
+-- own folder â€” files are stored under "<auth.uid()>/<filename>".
 drop policy if exists "exercise-images public read"  on storage.objects;
 drop policy if exists "exercise-images owner insert"  on storage.objects;
 drop policy if exists "exercise-images owner update"  on storage.objects;
@@ -1221,7 +1221,7 @@ create policy "exercise-images owner delete" on storage.objects
 
 -- ===== schema/20_cycle_keys.sql =====
 -- ============================================================================
--- 20_cycle_keys.sql — allow arbitrary plan-day keys (10-day rotating cycle)
+-- 20_cycle_keys.sql â€” allow arbitrary plan-day keys (10-day rotating cycle)
 -- The original schema pinned day keys to the 7 weekday names via CHECK
 -- constraints. The plan is now a rotating cycle (`day-01`..`day-N`), so these
 -- checks are dropped. Keys stay plain text (still PK / FK constrained).
@@ -1238,11 +1238,11 @@ alter table public.user_programme_days    drop constraint if exists user_program
 
 -- ===== schema/21_admin_usage.sql =====
 -- ============================================================================
--- 21_admin_usage.sql — cross-user USAGE dashboard aggregation
+-- 21_admin_usage.sql â€” cross-user USAGE dashboard aggregation
 -- A SECURITY DEFINER function that bypasses RLS to return one summary row per
 -- user (workouts, training days, push/pull/legs reps, cardio, skills, PRs,
--- recovery). The app currently has NO admin/user role split — every signed-in
--- user is effectively an admin — so this is callable by any authenticated user.
+-- recovery). The app currently has NO admin/user role split â€” every signed-in
+-- user is effectively an admin â€” so this is callable by any authenticated user.
 -- (To restrict it later: uncomment the all-list guard below and grant per role.)
 -- Depends on: 00_extensions.sql, 01 (auth), 08 (sessions), 09 (skills),
 --             10 (metrics), 12 (cardio), 13 (recovery), 14 (programme)
@@ -1422,10 +1422,10 @@ revoke all on function public.admin_user_usage() from public, anon;
 grant execute on function public.admin_user_usage() to authenticated;
 
 -- ============================================================================
--- admin_user_day_detail(target) — per-day / per-exercise completion for ONE
--- user. For every plan day (day-01…) it returns the day's exercises and, for
+-- admin_user_day_detail(target) â€” per-day / per-exercise completion for ONE
+-- user. For every plan day (day-01â€¦) it returns the day's exercises and, for
 -- each, whether that user has ever completed it (via day_completions ticks),
--- how many times, and the last date — plus how many of the day's exercises are
+-- how many times, and the last date â€” plus how many of the day's exercises are
 -- done vs missed, and how many logged sessions that day has. Loaded on demand
 -- when a user is opened in the Usage dashboard. Same open access as above.
 -- ============================================================================
@@ -1558,12 +1558,12 @@ grant execute on function public.admin_user_day_detail(uuid) to authenticated;
 
 -- ===== schema/22_delete_account.sql =====
 -- ============================================================================
--- 22_delete_account.sql — self-service account deletion
+-- 22_delete_account.sql â€” self-service account deletion
 -- Deleting a row from auth.users cascades to every per-user public table
 -- (they all `references auth.users(id) on delete cascade`). The cookie/anon
 -- client cannot touch auth.users, so this SECURITY DEFINER function lets a
 -- signed-in user delete ONLY their own account (auth.uid()).
--- NOTE: uploaded exercise images are NOT removed here — Supabase blocks raw
+-- NOTE: uploaded exercise images are NOT removed here â€” Supabase blocks raw
 -- DELETEs on storage.objects ("use the Storage API instead"), so the API route
 -- (/api/account/delete) clears them via the Storage API before calling this.
 -- Depends on: 01 (auth)
@@ -1711,11 +1711,11 @@ alter table public.logged_exercises
 
 -- ===== schema/25_usage_session_history.sql =====
 -- ============================================================================
--- 25_usage_session_history.sql — include every session in user usage history
+-- 25_usage_session_history.sql â€” include every session in user usage history
 -- A SECURITY DEFINER function that bypasses RLS to return one summary row per
 -- user (workouts, training days, push/pull/legs reps, cardio, skills, PRs,
--- recovery). The app currently has NO admin/user role split — every signed-in
--- user is effectively an admin — so this is callable by any authenticated user.
+-- recovery). The app currently has NO admin/user role split â€” every signed-in
+-- user is effectively an admin â€” so this is callable by any authenticated user.
 -- (To restrict it later: uncomment the all-list guard below and grant per role.)
 -- Depends on: 00_extensions.sql, 01 (auth), 08 (sessions), 09 (skills),
 --             10 (metrics), 12 (cardio), 13 (recovery), 14 (programme)
@@ -1895,10 +1895,10 @@ revoke all on function public.admin_user_usage() from public, anon;
 grant execute on function public.admin_user_usage() to authenticated;
 
 -- ============================================================================
--- admin_user_day_detail(target) — per-day / per-exercise completion for ONE
--- user. For every plan day (day-01…) it returns the day's exercises and, for
+-- admin_user_day_detail(target) â€” per-day / per-exercise completion for ONE
+-- user. For every plan day (day-01â€¦) it returns the day's exercises and, for
 -- each, whether that user has ever completed it (via day_completions ticks),
--- how many times, and the last date — plus how many of the day's exercises are
+-- how many times, and the last date â€” plus how many of the day's exercises are
 -- done vs missed, and how many logged sessions that day has. Loaded on demand
 -- when a user is opened in the Usage dashboard. Same open access as above.
 -- ============================================================================
@@ -2031,9 +2031,9 @@ grant execute on function public.admin_user_day_detail(uuid) to authenticated;
 
 -- ===== schema/19_grants.sql =====
 -- ============================================================================
--- 19_grants.sql — role privileges for the API (the `authenticated` role)
+-- 19_grants.sql â€” role privileges for the API (the `authenticated` role)
 -- Tables created via the SQL editor are NOT auto-granted to Supabase's
--- anon/authenticated roles, which causes "permission denied for table …"
+-- anon/authenticated roles, which causes "permission denied for table â€¦"
 -- even with RLS policies in place (RLS gates rows; GRANT gates the table).
 -- This grants table/sequence/function access; RLS still restricts each row.
 -- Run LAST. Idempotent.
@@ -2063,7 +2063,7 @@ alter default privileges in schema public
 
 -- ===== seed/01_equipment_objectives.sql =====
 -- ============================================================================
--- seed/01_equipment_objectives.sql — onboarding option lists
+-- seed/01_equipment_objectives.sql â€” onboarding option lists
 -- Source: data/seed.ts DEFAULT_PROFILE.equipment / .objectives
 -- Idempotent (upsert by id).
 -- ============================================================================
@@ -2098,7 +2098,7 @@ on conflict (id) do update set label = excluded.label, sort = excluded.sort;
 
 -- ===== seed/02_skills.sql =====
 -- ============================================================================
--- seed/02_skills.sql — skill catalog + progression ladders
+-- seed/02_skills.sql â€” skill catalog + progression ladders
 -- Source: data/skillLibrary.ts SKILL_LIBRARY (kept in sync)
 -- Idempotent. Re-running ADDS any new skills to existing users too (the
 -- provisioning RPC inserts catalog skills they don't yet have).
@@ -2186,7 +2186,7 @@ insert into public.skill_catalog_steps (skill_id, step_index, label) values
 
 -- ===== seed/03_foods.sql =====
 -- ============================================================================
--- seed/03_foods.sql — baseline food database + quick-add foods
+-- seed/03_foods.sql â€” baseline food database + quick-add foods
 -- Source: data/foods.ts DEFAULT_FOODS + QUICK_FOODS
 -- Idempotent.
 -- ============================================================================
@@ -2226,8 +2226,8 @@ insert into public.food_catalog (id, name, category, serving, calories, protein_
   ('food-28','Green salad','veg','1 bowl',35,2,6,0.3,false,28),
   -- Quick-add foods (category estimated; macros from QUICK_FOODS)
   ('qf-1','Poha with peanuts','carb','1 plate',330,8,52,10,true,101),
-  ('qf-2','Idli × 3 with sambar','carb','3 idli',300,10,58,3,true,102),
-  ('qf-3','Egg bhurji × 3 eggs','protein','3 eggs',280,20,3,21,true,103),
+  ('qf-2','Idli Ã— 3 with sambar','carb','3 idli',300,10,58,3,true,102),
+  ('qf-3','Egg bhurji Ã— 3 eggs','protein','3 eggs',280,20,3,21,true,103),
   ('qf-4','Chicken curry + 2 roti','protein','1 plate',620,42,55,22,true,104),
   ('qf-5','Dal + rice bowl','carb','1 bowl',480,18,82,8,true,105),
   ('qf-6','Paneer tikka (150 g)','protein','150 g',360,24,8,26,true,106),
@@ -2242,7 +2242,7 @@ on conflict (id) do update set
 
 -- ===== seed/04_metrics.sql =====
 -- ============================================================================
--- seed/04_metrics.sql — metric categories + metric definitions
+-- seed/04_metrics.sql â€” metric categories + metric definitions
 -- Source: data/metrics.ts DEFAULT_METRICS + METRIC_CATEGORY_LABELS
 -- Idempotent.
 -- ============================================================================
@@ -2294,7 +2294,7 @@ on conflict (id) do update set
 
 -- ===== seed/05_programme_and_milestones.sql =====
 -- ============================================================================
--- seed/05_programme_and_milestones.sql — 12-week scaffold + roadmap milestones
+-- seed/05_programme_and_milestones.sql â€” 12-week scaffold + roadmap milestones
 -- Source: data/programme.ts buildProgramme() + data/seed.ts DEFAULT_MILESTONES
 -- Idempotent.
 -- ============================================================================
@@ -2333,7 +2333,7 @@ on conflict (id) do update set
 
 -- ===== seed/06_plan_template.sql =====
 -- ============================================================================
--- seed/06_plan_template.sql — default 10-DAY ROTATING CYCLE (days + exercises)
+-- seed/06_plan_template.sql â€” default 10-DAY ROTATING CYCLE (days + exercises)
 -- Source: data/programme.ts DEFAULT_PLAN (beginner skill + strength cycle).
 -- Keys are day-01..day-10 (not weekdays): the app picks "today" from the
 -- calendar date modulo the cycle length. Also derives exercise_catalog.
@@ -2361,7 +2361,7 @@ on conflict (key) do update set
 
 insert into public.plan_template_exercises
   (id, day_key, sort, name, metric, sets, reps, hold_seconds, rest_seconds, notes, skill_tag) values
-  -- Day 1 — Pull Strength
+  -- Day 1 â€” Pull Strength
   ('pt-d01-01','day-01',1,'Dead hang','hold',3,null,'15-30',60,'Warm-up - build grip',null),
   ('pt-d01-02','day-01',2,'Scapular pull-ups','reps',3,'8-10',null,45,'Shoulders down, no elbow bend',null),
   ('pt-d01-03','day-01',3,'Negative pull-ups','reps',4,'3-5',null,120,'Jump to the top, 2s hold, 3-5s lower',null),
@@ -2371,7 +2371,7 @@ insert into public.plan_template_exercises
   ('pt-d01-07','day-01',7,'Hollow body hold','hold',3,null,'20-40',60,null,'dragonflag'),
   ('pt-d01-08','day-01',8,'Ring biceps curls','reps',2,'10-12',null,90,null,null),
 
-  -- Day 2 — Push Strength
+  -- Day 2 â€” Push Strength
   ('pt-d02-01','day-02',1,'Wrist & shoulder prep','duration',1,null,'90',30,'Warm-up',null),
   ('pt-d02-02','day-02',2,'Push-ups (incline to full)','reps',4,'8-12',null,90,'Use an incline until you reach full depth',null),
   ('pt-d02-03','day-02',3,'Pseudo-planche push-ups','reps',3,'5-8',null,120,'Keep the scapula protracted','pseudoplanche'),
@@ -2381,7 +2381,7 @@ insert into public.plan_template_exercises
   ('pt-d02-07','day-02',7,'Diamond push-ups','reps',2,'8-12',null,60,null,null),
   ('pt-d02-08','day-02',8,'Hollow rocks','reps',3,'12-16',null,60,null,null),
 
-  -- Day 3 — Legs + Core
+  -- Day 3 â€” Legs + Core
   ('pt-d03-01','day-03',1,'Leg swings & hip openers','duration',1,null,'90',30,'Warm-up',null),
   ('pt-d03-02','day-03',2,'Bodyweight squats','reps',4,'15-20',null,90,null,null),
   ('pt-d03-03','day-03',3,'Bulgarian split squats','reps',3,'8-12 each leg',null,90,null,null),
@@ -2391,13 +2391,13 @@ insert into public.plan_template_exercises
   ('pt-d03-07','day-03',7,'Hanging knee raises','reps',3,'8-12',null,90,null,'lsit'),
   ('pt-d03-08','day-03',8,'Plank','hold',3,null,'30-45',60,null,null),
 
-  -- Day 4 — Active Recovery + Mobility
+  -- Day 4 â€” Active Recovery + Mobility
   ('pt-d04-01','day-04',1,'Full-body mobility flow','duration',1,null,'900',0,'Shoulders, hips, wrists, thoracic - slow',null),
   ('pt-d04-02','day-04',2,'Handstand wrist & shoulder prep','duration',1,null,'300',0,'Daily handstand prep - frequency over intensity','handstand'),
   ('pt-d04-03','day-04',3,'Easy zone-2 cardio','duration',1,null,'1200-1800',0,'20-30 min walk/cycle - stay lean',null),
   ('pt-d04-04','day-04',4,'Deep stretch & foam roll','duration',1,null,'600',0,'Hamstrings, hips, chest',null),
 
-  -- Day 5 — Pull + Muscle-up Prep
+  -- Day 5 â€” Pull + Muscle-up Prep
   ('pt-d05-01','day-05',1,'Dead hang + scap pulls','hold',2,null,'30',60,'Warm-up',null),
   ('pt-d05-02','day-05',2,'Pull-ups or negatives','reps',4,'3-6',null,120,'Strict reps if you have them, else slow negatives',null),
   ('pt-d05-03','day-05',3,'False-grip hang','hold',3,null,'10-20',90,'Builds the muscle-up grip','muscleup'),
@@ -2406,7 +2406,7 @@ insert into public.plan_template_exercises
   ('pt-d05-06','day-05',6,'Ring rows','reps',3,'8-12',null,90,null,null),
   ('pt-d05-07','day-05',7,'Hanging knee raises','reps',3,'8-12',null,90,null,'lsit'),
 
-  -- Day 6 — Push + Handstand
+  -- Day 6 â€” Push + Handstand
   ('pt-d06-01','day-06',1,'Wrist & shoulder prep','duration',1,null,'120',30,'Warm-up',null),
   ('pt-d06-02','day-06',2,'Wall plank (hollow)','hold',2,null,'30-45',60,null,'handstand'),
   ('pt-d06-03','day-06',3,'Chest-to-wall handstand hold','hold',4,null,'20-45',90,'Ribs in, push tall, point the toes','handstand'),
@@ -2415,7 +2415,7 @@ insert into public.plan_template_exercises
   ('pt-d06-06','day-06',6,'Push-ups','reps',3,'10-15',null,90,null,null),
   ('pt-d06-07','day-06',7,'Hollow body hold','hold',3,null,'20-40',60,null,'dragonflag'),
 
-  -- Day 7 — Legs + Conditioning
+  -- Day 7 â€” Legs + Conditioning
   ('pt-d07-01','day-07',1,'Leg swings & ankle prep','duration',1,null,'90',30,'Warm-up',null),
   ('pt-d07-02','day-07',2,'Squats / jump squats','reps',4,'12-15',null,90,null,null),
   ('pt-d07-03','day-07',3,'Walking lunges','reps',3,'10 each leg',null,90,null,null),
@@ -2424,13 +2424,13 @@ insert into public.plan_template_exercises
   ('pt-d07-06','day-07',6,'Easy-moderate run','duration',1,null,'1200-1500',0,'20-25 min',null),
   ('pt-d07-07','day-07',7,'Side plank','hold',3,null,'20-40 each side',60,null,null),
 
-  -- Day 8 — Active Recovery + Mobility
+  -- Day 8 â€” Active Recovery + Mobility
   ('pt-d08-01','day-08',1,'Full-body mobility flow','duration',1,null,'900',0,'Slow, controlled',null),
   ('pt-d08-02','day-08',2,'Handstand wall holds (easy)','hold',3,null,'20-40',60,'Light practice - little and often','handstand'),
   ('pt-d08-03','day-08',3,'Easy zone-2 cardio','duration',1,null,'1200-1800',0,'20-30 min easy',null),
   ('pt-d08-04','day-08',4,'Stretch & breathe','duration',1,null,'600',0,null,null),
 
-  -- Day 9 — Skill + Full Body
+  -- Day 9 â€” Skill + Full Body
   ('pt-d09-01','day-09',1,'Handstand free practice','duration',1,null,'600',0,'Fresh - chase balance','handstand'),
   ('pt-d09-02','day-09',2,'Tuck front lever hold','hold',3,null,'8-15',120,null,'frontlever'),
   ('pt-d09-03','day-09',3,'Skin the cat / tuck back lever','reps',3,'3-5',null,90,'Ease slowly into the shoulders','backlever'),
@@ -2443,7 +2443,7 @@ on conflict (id) do update set
   metric = excluded.metric, sets = excluded.sets, reps = excluded.reps,
   hold_seconds = excluded.hold_seconds, rest_seconds = excluded.rest_seconds,
   notes = excluded.notes, skill_tag = excluded.skill_tag;
-  -- Day 10 — Rest (no exercises)
+  -- Day 10 â€” Rest (no exercises)
 
 -- Derive a de-duplicated exercise library from the plan (stable hash ids).
 insert into public.exercise_catalog as catalog
@@ -2462,7 +2462,7 @@ where catalog.metric is distinct from excluded.metric
 
 -- ===== seed/07_plan_sections.sql =====
 -- ============================================================================
--- seed/07_plan_sections.sql — template sections + exercise→section mapping
+-- seed/07_plan_sections.sql â€” template sections + exerciseâ†’section mapping
 -- Source: the 10-day DEFAULT_PLAN structure (Warm-up / Skill / Strength / Core).
 -- Must run AFTER seed/06 (which (re)creates plan_template_days + exercises).
 -- Idempotent.
@@ -3095,7 +3095,7 @@ update public.exercise_catalog e set
       'Set your hand position: Place palms flat slightly wider than shoulder width, fingers spread, and shoulders over wrists.',
       'Get into a plank: Step feet back onto toes and align head, hips, and heels; use the incline/knee position named by the variation.',
       'Brace: Tighten core and glutes, keep neck neutral, and prevent hips from sagging or piking.',
-      'Lower with control: Bend elbows at a comfortable 30–45 degree angle and lower chest toward the floor.',
+      'Lower with control: Bend elbows at a comfortable 30â€“45 degree angle and lower chest toward the floor.',
       'Press and breathe: Push the floor away to return to the start; inhale down and exhale as you press.'
     ]::text[]
     when p.category_id like '02-%' and lower(e.name) like '%support hold%' then array[
@@ -4447,16 +4447,16 @@ begin
     insert into public.skill_history as current_history(user_id, skill_id, date, text, source_session_id, source_exercise_id)
     select target_user, activity.skill_id, wl.date,
       activity.name || ': ' || coalesce(activity.actuals, 'sets logged') ||
-      case when hits.step_index is not null then ' — progression rung completed: ' || coalesce(hits.labels, 'step ' || (hits.step_index + 1)::text)
-           when ladder.labels is not null then ' — ladder step exercise (' || ladder.labels || '); target not met ('
+      case when hits.step_index is not null then ' â€” progression rung completed: ' || coalesce(hits.labels, 'step ' || (hits.step_index + 1)::text)
+           when ladder.labels is not null then ' â€” ladder step exercise (' || ladder.labels || '); target not met ('
              || activity.done_set_count::text || '/' || activity.required_sets::text || ' sets'
              || case when activity.metric in ('hold','duration') and activity.required_hold > 0
                   then ', at least ' || activity.required_hold::text || ' sec per set'
                   when activity.metric = 'reps' and activity.required_reps > 0
                   then ', at least ' || activity.required_reps::text || ' reps per set'
                   else '' end || ')'
-           when activity.target_met then ' — target met; supporting exercise logged, ladder unchanged'
-           else ' — supporting skill practice logged, ladder unchanged' end,
+           when activity.target_met then ' â€” target met; supporting exercise logged, ladder unchanged'
+           else ' â€” supporting skill practice logged, ladder unchanged' end,
       target_log, activity.logged_exercise_id
     from activity
     join public.workout_logs wl on wl.user_id = target_user and wl.id = target_log
@@ -5151,3 +5151,80 @@ begin
   select count(*) into ranked_count from public.exercise_skill_profiles where progression_level is not null;
   raise notice 'Skill relationships applied to % of % catalog exercises, with % ranked progression variations across % exercise-skill pairs.', profiled_count, catalog_count, ranked_count, pair_count;
 end $$;
+
+-- 27_exercise_visual_media.sql
+alter table public.exercise_catalog
+  add column if not exists gif_url text,
+  add column if not exists video_poster_url text,
+  add column if not exists media_source_url text,
+  add column if not exists media_license text;
+
+alter table public.user_plan_exercises
+  add column if not exists gif_url text,
+  add column if not exists video_url text,
+  add column if not exists video_poster_url text;
+
+grant select, update on public.exercise_catalog to service_role;
+
+
+-- 28_user_exercise_media.sql
+-- Personal exercise-media overrides. Uploaded demonstrations are reused by
+-- this user anywhere the shared exercise catalog is rendered.
+create table if not exists public.user_exercise_media (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  exercise_id text not null references public.exercise_catalog(id) on delete cascade,
+  image_url text,
+  image_path text,
+  gif_url text,
+  gif_path text,
+  video_url text,
+  video_path text,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, exercise_id),
+  constraint user_exercise_media_has_media check (
+    image_url is not null or gif_url is not null or video_url is not null
+  )
+);
+
+alter table public.user_exercise_media enable row level security;
+drop policy if exists "users manage own exercise media" on public.user_exercise_media;
+create policy "users manage own exercise media" on public.user_exercise_media
+  for all to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+grant select, insert, update, delete on public.user_exercise_media to authenticated;
+
+create index if not exists user_exercise_media_exercise_idx
+  on public.user_exercise_media (exercise_id);
+
+-- Reuse the existing public exercise-images bucket for user-owned media.
+-- The existing bucket policies scope writes to the user's first path segment.
+update storage.buckets
+set file_size_limit = 41943040,
+    allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm']
+where id = 'exercise-images';
+
+-- 29_exercise_media_gallery.sql
+-- Multiple personal visual references per exercise for the detail gallery.
+alter table public.user_exercise_media
+  add column if not exists media_items jsonb not null default '[]'::jsonb;
+
+-- Preserve uploads made before the gallery was introduced.
+update public.user_exercise_media as stored
+set media_items = coalesce((
+  select jsonb_agg(jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'kind', item.kind,
+    'url', item.url,
+    'path', item.path,
+    'created_at', stored.updated_at
+  ) order by item.kind)
+  from (values
+    ('image', stored.image_url, stored.image_path),
+    ('gif', stored.gif_url, stored.gif_path),
+    ('video', stored.video_url, stored.video_path)
+  ) as item(kind, url, path)
+  where item.url is not null
+), '[]'::jsonb)
+where stored.media_items = '[]'::jsonb
+  and (stored.image_url is not null or stored.gif_url is not null or stored.video_url is not null);

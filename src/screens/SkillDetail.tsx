@@ -11,6 +11,7 @@ import { Link, useParams, useNavigate } from '@/components/router'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Visual } from '@/components/Pose'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
 import { Icons } from '@/components/icons'
 import { Card, CardHeader, Button, Input, Textarea, Select, Badge, RingProgress, EmptyState, ProgressBar } from '@/components/ui'
 import { SkillDetailSkeleton } from '@/components/skeletons'
@@ -333,6 +334,20 @@ export default function SkillDetail() {
           <ol className="mt-4 space-y-1.5">
             {skill.steps.map((st, i) => (
               <li key={i}>
+                {(() => {
+                  const mapped = (skill.stepExerciseIds?.[i]
+                    ? catalogExercises.find((exercise) => exercise.id === skill.stepExerciseIds?.[i])
+                    : undefined) ?? catalogExercises.find((exercise) => exerciseKey(exercise.name) === exerciseKey(st))
+                  return !editLadder ? (
+                    <div className="mb-1.5 flex items-center gap-3 rounded-xl border border-line/70 bg-ink-800/35 p-2">
+                      <ExerciseMedia media={mapped} title={mapped?.name ?? st} movementPattern={mapped?.movement_pattern} preferPose={!mapped} compact className="h-14 w-14 shrink-0 rounded-lg border border-line" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-white">{mapped?.name ?? st}</div>
+                        <div className="text-[10px] text-muted-soft">{mapped ? 'Exercise library demonstration' : 'Movement illustration · exact demonstration unavailable'}</div>
+                      </div>
+                    </div>
+                  ) : null
+                })()}
                 {editLadder ? (
                   <div className="flex min-w-0 items-start gap-2 rounded-xl border border-line px-2 py-1.5">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-500 text-[11px] font-bold text-muted-soft">{i + 1}</span>

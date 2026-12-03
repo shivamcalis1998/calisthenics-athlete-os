@@ -35,6 +35,9 @@
 \i supabase/schema/24_session_target_sets.sql
 \i supabase/schema/25_usage_session_history.sql
 \i supabase/schema/26_intelligent_skill_sync.sql
+\i supabase/schema/27_exercise_visual_media.sql
+\i supabase/schema/28_user_exercise_media.sql
+\i supabase/schema/29_exercise_media_gallery.sql
 \i supabase/schema/19_grants.sql
 
 -- seeds (catalog data)

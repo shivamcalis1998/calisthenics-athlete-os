@@ -16,9 +16,10 @@ import { Card, EmptyState, RingProgress, Badge, ProgressBar } from '@/components
 import { TodaySkeleton } from '@/components/skeletons'
 import { Stagger } from '@/components/motion'
 import WorkoutMode from '@/components/WorkoutMode'
-import { dayCount, flattenExercises, targetLabel, orderDays, dayOrderIndex, cycleTodayKey, cycleShortLabel, type PlanDay } from '@/lib/plan'
+import { dayCount, flattenExercises, targetLabel, orderDays, dayOrderIndex, cycleTodayKey, cycleShortLabel, planExerciseVisualMedia, type PlanDay } from '@/lib/plan'
 import { buildAdaptiveSession, type RecoverySnapshot, type RecentWorkout } from '@/lib/adaptiveCoach'
 import type { WorkoutLog } from '@/store/types'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}` }
@@ -72,6 +73,12 @@ export default function TodayWorkout() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    const refreshMedia = () => { void api.refreshCatalog().then(() => load()).catch(() => undefined) }
+    window.addEventListener('exercise-media-updated', refreshMedia)
+    return () => window.removeEventListener('exercise-media-updated', refreshMedia)
+  }, [load])
 
   const tKey = cycleTodayKey(plan)
 
@@ -287,10 +294,7 @@ export default function TodayWorkout() {
                   return (
                     <li key={e.id} className={`flex min-w-0 items-center gap-2 overflow-hidden px-3 py-2.5 sm:gap-3 sm:px-4 ${done && !latestSession ? 'opacity-60' : ''}`}>
                       <button disabled={coachLoading} onClick={() => setWm({ open: true, startId: e.id, mode: 'adaptive' })} className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600 disabled:cursor-wait disabled:opacity-60" aria-label={`Start adaptive session at ${e.name}`}>
-                        {e.imageUrl
-                          // eslint-disable-next-line @next/next/no-img-element
-                          ? <img src={e.imageUrl} alt="" className="h-full w-full object-cover" />
-                          : <span className="flex h-full w-full items-center justify-center text-muted-soft"><Icons.Dumbbell size={16} /></span>}
+                        <ExerciseMedia media={planExerciseVisualMedia(e)} title={e.name} movementPattern={e.movementPattern} compact className="h-full w-full" />
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className={`truncate text-sm font-medium text-white ${done && !latestSession ? 'line-through' : ''}`}>{e.name}</div>

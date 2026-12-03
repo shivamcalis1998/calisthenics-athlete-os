@@ -193,6 +193,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="w-full flex-1 px-4 py-4 sm:px-6">{children}</main>
+        <footer className="px-4 pb-3 text-center text-[10px] text-muted-soft sm:px-6">
+          Exercise data by <a href="https://repdb.co/" target="_blank" rel="nofollow noreferrer" className="underline decoration-line-strong underline-offset-2 hover:text-white">RepDB (repdb.co)</a> and <a href="https://wger.de/" target="_blank" rel="nofollow noreferrer" className="underline decoration-line-strong underline-offset-2 hover:text-white">wger</a>. 3D demos by <a href="https://crossfitos.com/exercises" target="_blank" rel="nofollow noreferrer" className="underline decoration-line-strong underline-offset-2 hover:text-white">CrossFitOS (CC BY-SA 4.0)</a>.
+        </footer>
 
         {/* Mobile bottom nav */}
         <nav className="sticky bottom-0 z-40 grid grid-cols-6 border-t border-line bg-ink-800/95 backdrop-blur-md lg:hidden">

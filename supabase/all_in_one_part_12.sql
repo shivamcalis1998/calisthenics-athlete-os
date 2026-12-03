@@ -603,3 +603,80 @@ begin
   select count(*) into ranked_count from public.exercise_skill_profiles where progression_level is not null;
   raise notice 'Skill relationships applied to % of % catalog exercises, with % ranked progression variations across % exercise-skill pairs.', profiled_count, catalog_count, ranked_count, pair_count;
 end $$;
+
+-- 27_exercise_visual_media.sql
+alter table public.exercise_catalog
+  add column if not exists gif_url text,
+  add column if not exists video_poster_url text,
+  add column if not exists media_source_url text,
+  add column if not exists media_license text;
+
+alter table public.user_plan_exercises
+  add column if not exists gif_url text,
+  add column if not exists video_url text,
+  add column if not exists video_poster_url text;
+
+grant select, update on public.exercise_catalog to service_role;
+
+
+-- 28_user_exercise_media.sql
+-- Personal exercise-media overrides. Uploaded demonstrations are reused by
+-- this user anywhere the shared exercise catalog is rendered.
+create table if not exists public.user_exercise_media (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  exercise_id text not null references public.exercise_catalog(id) on delete cascade,
+  image_url text,
+  image_path text,
+  gif_url text,
+  gif_path text,
+  video_url text,
+  video_path text,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, exercise_id),
+  constraint user_exercise_media_has_media check (
+    image_url is not null or gif_url is not null or video_url is not null
+  )
+);
+
+alter table public.user_exercise_media enable row level security;
+drop policy if exists "users manage own exercise media" on public.user_exercise_media;
+create policy "users manage own exercise media" on public.user_exercise_media
+  for all to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+grant select, insert, update, delete on public.user_exercise_media to authenticated;
+
+create index if not exists user_exercise_media_exercise_idx
+  on public.user_exercise_media (exercise_id);
+
+-- Reuse the existing public exercise-images bucket for user-owned media.
+-- The existing bucket policies scope writes to the user's first path segment.
+update storage.buckets
+set file_size_limit = 41943040,
+    allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm']
+where id = 'exercise-images';
+
+-- 29_exercise_media_gallery.sql
+-- Multiple personal visual references per exercise for the detail gallery.
+alter table public.user_exercise_media
+  add column if not exists media_items jsonb not null default '[]'::jsonb;
+
+-- Preserve uploads made before the gallery was introduced.
+update public.user_exercise_media as stored
+set media_items = coalesce((
+  select jsonb_agg(jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'kind', item.kind,
+    'url', item.url,
+    'path', item.path,
+    'created_at', stored.updated_at
+  ) order by item.kind)
+  from (values
+    ('image', stored.image_url, stored.image_path),
+    ('gif', stored.gif_url, stored.gif_path),
+    ('video', stored.video_url, stored.video_path)
+  ) as item(kind, url, path)
+  where item.url is not null
+), '[]'::jsonb)
+where stored.media_items = '[]'::jsonb
+  and (stored.image_url is not null or stored.gif_url is not null or stored.video_url is not null);

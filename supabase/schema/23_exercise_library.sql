@@ -17,7 +17,15 @@ alter table public.exercise_catalog
   add column if not exists common_mistakes text[] not null default '{}',
   add column if not exists safety_notes text,
   add column if not exists image_url text,
+  add column if not exists gif_url text,
+  add column if not exists video_poster_url text,
   add column if not exists video_url text;
+
+-- Keep a selected catalog demonstration intact when an exercise is added to a plan.
+alter table public.user_plan_exercises
+  add column if not exists gif_url text,
+  add column if not exists video_url text,
+  add column if not exists video_poster_url text;
 
 create table if not exists public.exercise_category_catalog (
   id text primary key,

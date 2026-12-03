@@ -26,9 +26,14 @@ const STRIP = [
   { id: 'm-wallhs', label: 'Handstand', icon: 'hand', unit: 'sec' },
 ]
 const RANGES = ['4W', '12W', 'ALL'] as const
-const MS: [string, string, number][] = [
-  ['10 strict pull-ups', 'm-pullups', 10], ['20 dips', 'm-dips', 20], ['60 push-ups', 'm-pushups', 60],
-  ['30 sec L-sit', 'm-lsit', 30], ['3 min handstand', 'm-wallhs', 180],
+// Each suggested target advances as soon as the latest logged record reaches it.
+// Keep the first target from the original tracker, then grow in practical steps.
+const MS: { id: string; start: number; step: number; label: (target: number) => string }[] = [
+  { id: 'm-pullups', start: 10, step: 5, label: (n) => `${n} strict pull-ups` },
+  { id: 'm-dips', start: 20, step: 10, label: (n) => `${n} dips` },
+  { id: 'm-pushups', start: 60, step: 20, label: (n) => `${n} push-ups` },
+  { id: 'm-lsit', start: 30, step: 15, label: (n) => `${n} sec L-sit` },
+  { id: 'm-wallhs', start: 180, step: 60, label: (n) => `${n / 60} min handstand` },
 ]
 
 interface MDef { id: string; label: string; unit: string }
@@ -266,7 +271,7 @@ export default function Progress() {
 
       <div className="pbot">
         <section className="card"><h3>Personal records</h3><ul className="prl">{prs.length ? prs.map((p) => <li key={p.label}><span>{p.label}</span><b>{p.best} {p.unit}</b></li>) : <li className="empty">No records yet</li>}</ul></section>
-        <section className="card"><h3>Milestones<small>suggested targets</small></h3><ul className="msl">{MS.map(([label, id, target]) => { const cur = latest(id) ?? 0; const p = Math.min(100, Math.round((cur / target) * 100)); return <li key={label}><div><span>{label}</span><b>{p}%</b></div><div className="bar"><i style={{ width: `${p}%` }} /></div></li> })}</ul></section>
+        <section className="card"><h3>Milestones<small>suggested targets</small></h3><ul className="msl">{MS.map(({ id, start, step, label }) => { const cur = latest(id) ?? 0; const target = start + Math.max(0, Math.floor((cur - start) / step) + 1) * step; const p = Math.min(100, Math.round((cur / target) * 100)); return <li key={id}><div><span>{label(target)}</span><b>{p}%</b></div><div className="bar"><i style={{ width: `${p}%` }} /></div></li> })}</ul></section>
         <section className="card"><h3>Record history</h3><ul className="hl rh">{history.length ? history.map((r) => <li key={r.id}><span>{formatShortDate(r.date)}</span><b>{def(r.metricId)?.label ?? r.metricId}: {r.value} {def(r.metricId)?.unit}</b><button onClick={() => void del(r.id)} aria-label="Delete record"><Ic name="trash" /></button></li>) : <li className="empty">No records yet</li>}</ul></section>
       </div>
     </Stagger>

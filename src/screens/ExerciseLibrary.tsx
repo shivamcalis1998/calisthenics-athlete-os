@@ -4,12 +4,14 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api/client'
-import type { ExerciseLibraryItem } from '@/lib/exerciseCatalog'
+import { exercisePrimaryVisual, type ExerciseLibraryItem } from '@/lib/exerciseCatalog'
 import { Icons } from '@/components/icons'
 import { Badge, Card, Input, PageHeader, Select } from '@/components/ui'
 import { cacheGet, cacheSet } from '@/lib/cache'
 import { buildAdaptiveSession, type RecoverySnapshot, type RecentWorkout } from '@/lib/adaptiveCoach'
 import { type PlanDay, type PlanExercise } from '@/lib/plan'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
+import { isAdvancedSkillExercise } from '@/lib/exerciseVisual'
 import type { Skill, WorkoutLog } from '@/store/types'
 import WorkoutMode from '@/components/WorkoutMode'
 import { toast } from '@/components/Toast'
@@ -48,6 +50,11 @@ function makeLibrarySession(selected: ExerciseLibraryItem[], skills: Skill[], ti
       notes: exercise.notes ?? undefined,
       skillTag: linkedSkill(exercise, skills),
       imageUrl: exercise.image_url ?? undefined,
+      gifUrl: exercise.gif_url ?? undefined,
+      videoUrl: exercise.video_url ?? undefined,
+      videoPosterUrl: exercise.video_poster_url ?? undefined,
+      movementPattern: exercise.movement_pattern,
+      userUploadedMedia: exercise.user_uploaded_media,
     }
     groups.set(section, [...(groups.get(section) ?? []), planExercise])
   })
@@ -104,6 +111,14 @@ export default function ExerciseLibrary() {
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : 'Could not load the exercise library.') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const refreshMedia = () => {
+      void api.refreshCatalog().then((catalog) => setExercises((catalog.exercises ?? []) as ExerciseLibraryItem[])).catch(() => undefined)
+    }
+    window.addEventListener('exercise-media-updated', refreshMedia)
+    return () => window.removeEventListener('exercise-media-updated', refreshMedia)
   }, [])
 
   const options = useMemo(() => {
@@ -330,7 +345,7 @@ export default function ExerciseLibrary() {
             return <Card key={exercise.id} hover className={`h-full min-w-0 p-4 transition-colors ${selected ? 'border-lime/40 bg-lime/[0.035]' : 'hover:border-lime/30'}`}>
                 <div className="flex items-start justify-between gap-3">
                   <Link href={`/exercises/${encodeURIComponent(exercise.id)}${filterQuery ? `?${filterQuery}` : ''}`} className="flex min-w-0 flex-1 items-start gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-lime/50">
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line bg-ink-600 text-lime"><Icons.Dumbbell size={18} /></span>
+                    <ExerciseMedia media={exercisePrimaryVisual(exercise)} title={exercise.name} movementPattern={exercise.movement_pattern} preferPose={isAdvancedSkillExercise(exercise.name, exercise.difficulty, exercise.categories)} compact className="h-12 w-12 shrink-0 rounded-xl border border-line" />
                     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-white">{exercise.name}</span><span className="mt-0.5 block truncate text-xs text-muted">{(exercise.categories ?? [exercise.category]).join(' · ')}</span></span>
                     <Icons.ArrowRight size={16} className="mt-1 shrink-0 text-muted-soft" />
                   </Link>

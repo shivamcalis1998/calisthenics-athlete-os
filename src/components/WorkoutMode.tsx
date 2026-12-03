@@ -10,9 +10,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icons } from '@/components/icons'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
 import { cacheSet } from '@/lib/cache'
 import { api } from '@/lib/api/client'
-import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, genericMetric, type PlanDay, type FlatExercise } from '@/lib/plan'
+import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, genericMetric, planExerciseVisualMedia, type PlanDay, type FlatExercise } from '@/lib/plan'
 
 const fmt = (s: number) => {
   s = Math.max(0, Math.round(s))
@@ -441,11 +442,8 @@ export default function WorkoutMode({
               <span>Now training</span>
               <span className="rounded-full border border-line bg-white/[0.04] px-2.5 py-1 text-white">{cur.sectionName}</span>
             </div>
-            <div className="relative h-36 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#20251e] via-[#151816] to-[#0d0f10] shadow-2xl sm:h-48">
-              {cur.imageUrl
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={cur.imageUrl} alt={cur.name} className="h-full w-full object-cover opacity-90" />
-                : <div className="flex h-full w-full items-center justify-center text-white/20"><Icons.Dumbbell size={48} strokeWidth={1.5} /></div>}
+            <div className="relative h-36 overflow-hidden rounded-2xl border border-white/10 shadow-2xl sm:h-48">
+              <ExerciseMedia media={planExerciseVisualMedia(cur)} title={cur.name} movementPattern={cur.movementPattern} compact className="absolute inset-0" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/10" />
               <span className="absolute bottom-3 left-4 text-xs font-medium text-white/80">{day.title}</span>
               <span className="absolute bottom-3 right-4 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">{w.i + 1} / {list.length}</span>

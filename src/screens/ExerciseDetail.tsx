@@ -2,12 +2,14 @@
 
 import Link from 'next/link'
 import { useParams, useSearchParams } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api/client'
-import { ExerciseLibraryItem, exerciseCommonMistakes, exerciseHowToSteps, relatedExerciseLabel } from '@/lib/exerciseCatalog'
+import { ExerciseLibraryItem, exerciseCommonMistakes, exerciseHowToSteps, relatedExerciseLabel, type UserExerciseMediaItem } from '@/lib/exerciseCatalog'
 import { Icons } from '@/components/icons'
 import { Badge, Card, CardHeader, PageHeader } from '@/components/ui'
 import type { WorkoutLog } from '@/store/types'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
+import { isAdvancedSkillExercise } from '@/lib/exerciseVisual'
 
 const skillHref = (id: string) => `/skills/${encodeURIComponent(id)}`
 const exerciseKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '')
@@ -22,6 +24,10 @@ export default function ExerciseDetail() {
   const [sessionLogs, setSessionLogs] = useState<WorkoutLog[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [mediaMessage, setMediaMessage] = useState('')
+  const mediaInput = useRef<HTMLInputElement>(null)
+  const mediaGallery = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -64,6 +70,65 @@ export default function ExerciseDetail() {
     }
   }, [exercise, sessionLogs])
 
+  async function uploadExerciseMedia(fileList?: FileList | null) {
+    if (!exercise || !fileList?.length) return
+    const files = Array.from(fileList)
+    let savedCount = 0
+    let duplicateCount = 0
+    setUploadingMedia(true)
+    setMediaMessage('')
+    try {
+      for (const file of files) {
+        const form = new FormData()
+        form.set('exerciseId', exercise.id)
+        form.set('file', file)
+        const response = await fetch('/api/exercise-media', { method: 'POST', body: form })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || `Could not upload ${file.name}.`)
+        if (result.duplicate) duplicateCount += 1
+        else savedCount += 1
+        setExercises((items) => items.map((item) => item.id === exercise.id ? {
+          ...item, ...result.media, video_poster_url: null, media_source_url: null, media_license: null,
+          user_uploaded_media: true, user_media_items: result.items as UserExerciseMediaItem[],
+        } : item))
+      }
+      const refreshedCatalog = await api.refreshCatalog().catch(() => null)
+      if (refreshedCatalog) setExercises((refreshedCatalog.exercises ?? []) as ExerciseLibraryItem[])
+      window.dispatchEvent(new Event('exercise-media-updated'))
+      setMediaMessage(`${savedCount} ${savedCount === 1 ? 'item saved' : 'items saved'}${duplicateCount ? ` · ${duplicateCount} exact ${duplicateCount === 1 ? 'duplicate was' : 'duplicates were'} skipped` : ''}. Swipe or scroll the gallery to browse them.`)
+    } catch (uploadError) {
+      setMediaMessage(uploadError instanceof Error ? uploadError.message : 'Could not upload this file.')
+    } finally {
+      setUploadingMedia(false)
+      if (mediaInput.current) mediaInput.current.value = ''
+    }
+  }
+
+  async function removeExerciseMedia(mediaId: string) {
+    if (!exercise) return
+    setUploadingMedia(true)
+    setMediaMessage('')
+    try {
+      const response = await fetch(`/api/exercise-media?exerciseId=${encodeURIComponent(exercise.id)}&mediaId=${encodeURIComponent(mediaId)}`, { method: 'DELETE' })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Could not remove uploaded media.')
+      setExercises((items) => items.map((item) => item.id === exercise.id ? {
+        ...item,
+        ...result.media,
+        user_uploaded_media: result.user_uploaded_media,
+        user_media_items: result.items as UserExerciseMediaItem[],
+      } : item))
+      const refreshedCatalog = await api.refreshCatalog().catch(() => null)
+      if (refreshedCatalog) setExercises((refreshedCatalog.exercises ?? []) as ExerciseLibraryItem[])
+      window.dispatchEvent(new Event('exercise-media-updated'))
+      setMediaMessage('Media item removed.')
+    } catch (removeError) {
+      setMediaMessage(removeError instanceof Error ? removeError.message : 'Could not remove uploaded media.')
+    } finally {
+      setUploadingMedia(false)
+    }
+  }
+
   if (loading) return <Card className="h-64 animate-pulse" />
   if (error) return <Card className="p-5 text-sm text-red-300">{error}</Card>
   if (!exercise) return (
@@ -79,6 +144,8 @@ export default function ExerciseDetail() {
     : `${exercise.default_reps ?? '—'} ${exercise.metric}`
   const howTo = exerciseHowToSteps(exercise)
   const commonMistakes = exerciseCommonMistakes(exercise)
+  const uploadedMediaItems = (exercise.user_media_items ?? []).filter((item, index, items) => items.findIndex((candidate) => candidate.url === item.url) === index)
+  const gallerySlides = [{ id: 'library-default', source: 'library' as const }, ...uploadedMediaItems.map((item) => ({ id: item.id, source: 'upload' as const, item }))]
 
   return (
     <div className="pb-24">
@@ -90,26 +157,63 @@ export default function ExerciseDetail() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,.8fr)]">
         <div className="space-y-4">
           <Card className="overflow-hidden">
-            <div className="relative grid min-h-48 place-items-center bg-gradient-to-br from-lime/10 via-ink-700 to-ink-800 p-6 sm:min-h-64">
-              {exercise.image_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={exercise.image_url} alt={exercise.name} className="absolute inset-0 h-full w-full object-cover" />
-              ) : (
-                <div className="grid h-20 w-20 place-items-center rounded-3xl border border-lime/20 bg-ink-700/90 text-lime shadow-card"><Icons.Dumbbell size={34} /></div>
-              )}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink-900/90 to-transparent p-4 pt-12">
-                <div className="flex flex-wrap gap-2">
-                  <Badge tone={exercise.difficulty === 'Elite' || exercise.difficulty === 'Advanced' ? 'amber' : exercise.difficulty === 'Beginner' ? 'blue' : 'muted'}>{exercise.difficulty}</Badge>
-                  {(exercise.equipment?.length ? exercise.equipment : ['Bodyweight']).map((item) => <Badge key={item}>{item}</Badge>)}
-                  <Badge tone="lime">{exercise.movement_pattern.replace(/_/g, ' ')}</Badge>
+            <div className="relative aspect-video min-h-48 bg-ink-900 sm:min-h-64">
+              {uploadedMediaItems.length ? (
+                <div ref={mediaGallery} className="flex h-full w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth">
+                  {gallerySlides.map((slide, index) => (
+                    <div key={slide.id} className="relative h-full w-full shrink-0 snap-center">
+                      {slide.source === 'library' ? (
+                        <ExerciseMedia media={exercise.library_media ?? exercise} title={exercise.name} movementPattern={exercise.movement_pattern} preferPose={isAdvancedSkillExercise(exercise.name, exercise.difficulty, exercise.categories)} className="absolute inset-0" />
+                      ) : (
+                        <ExerciseMedia media={{
+                          image_url: slide.item.kind === 'image' ? slide.item.url : null,
+                          gif_url: slide.item.kind === 'gif' ? slide.item.url : null,
+                          video_url: slide.item.kind === 'video' ? slide.item.url : null,
+                          user_uploaded_media: true,
+                        }} title={exercise.name} movementPattern={exercise.movement_pattern} className="absolute inset-0" />
+                      )}
+                      {slide.source === 'upload' && <button type="button" onClick={() => void removeExerciseMedia(slide.item.id)} disabled={uploadingMedia} aria-label={`Remove uploaded media ${index}`} className="absolute left-3 top-3 z-10 rounded-lg border border-white/15 bg-black/70 p-2 text-white backdrop-blur transition hover:text-red-300 disabled:opacity-50"><Icons.Trash2 size={15} /></button>}
+                      <span className="absolute right-3 top-3 z-10 rounded-lg border border-white/15 bg-black/70 px-2.5 py-1.5 text-[11px] font-semibold text-white backdrop-blur">{slide.source === 'library' ? 'Repository / provider demo' : 'Your upload'} · {index + 1} / {gallerySlides.length}</span>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              ) : (
+                <ExerciseMedia media={exercise} title={exercise.name} movementPattern={exercise.movement_pattern} preferPose={isAdvancedSkillExercise(exercise.name, exercise.difficulty, exercise.categories)} className="absolute inset-0" />
+              )}
+              {uploadedMediaItems.length > 1 && <>
+                <button type="button" onClick={() => mediaGallery.current?.scrollBy({ left: -mediaGallery.current.clientWidth, behavior: 'smooth' })} aria-label="Previous demonstration" className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-black/70 p-2 text-white backdrop-blur hover:bg-black"><Icons.ArrowRight size={17} className="rotate-180" /></button>
+                <button type="button" onClick={() => mediaGallery.current?.scrollBy({ left: mediaGallery.current.clientWidth, behavior: 'smooth' })} aria-label="Next demonstration" className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-black/70 p-2 text-white backdrop-blur hover:bg-black"><Icons.ArrowRight size={17} /></button>
+              </>}
+              {uploadingMedia && <div role="status" aria-live="polite" className="absolute inset-0 z-20 grid place-items-center bg-ink-900/80 p-4 backdrop-blur-sm">
+                <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-ink-800/90 px-6 py-5 shadow-2xl">
+                  <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-lime" />
+                  <span className="text-sm font-semibold text-white">Updating exercise media…</span>
+                  <span className="h-1.5 w-36 animate-pulse rounded-full bg-white/15" />
+                </div>
+              </div>}
+            </div>
+            <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3 sm:px-5">
+              <Badge tone={exercise.difficulty === 'Elite' || exercise.difficulty === 'Advanced' ? 'amber' : exercise.difficulty === 'Beginner' ? 'blue' : 'muted'}>{exercise.difficulty}</Badge>
+              {(exercise.equipment?.length ? exercise.equipment : ['Bodyweight']).map((item) => <Badge key={item}>{item}</Badge>)}
+              <Badge tone="lime">{exercise.movement_pattern.replace(/_/g, ' ')}</Badge>
             </div>
             <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-5">
               <Metric label="Training target" value={`${exercise.default_sets} × ${metricTarget}`} />
               <Metric label="Rest" value={`${exercise.rest_seconds} sec`} />
               <Metric label="Exercise type" value={exercise.exercise_type.replace(/_/g, ' ')} />
             </div>
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <CardHeader title="Exercise demonstration media" subtitle="Add your own photo, animated GIF, or short video. Your upload is reused across this exercise everywhere in the app." icon="Upload" />
+            <input ref={mediaInput} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" className="sr-only" onChange={(event) => void uploadExerciseMedia(event.target.files)} />
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" disabled={uploadingMedia} onClick={() => mediaInput.current?.click()} className="inline-flex h-10 items-center gap-2 rounded-xl bg-lime px-3.5 text-sm font-semibold text-ink-900 transition hover:bg-lime-300 disabled:cursor-wait disabled:opacity-60">
+                <Icons.Upload size={15} />{uploadingMedia ? 'Saving…' : uploadedMediaItems.length ? 'Add more media' : 'Upload media'}
+              </button>
+              <span className="text-[11px] text-muted-soft">Select multiple files · JPG, PNG, WebP (12 MB), GIF (25 MB), MP4 or WebM (40 MB) each</span>
+            </div>
+            {mediaMessage && <p role="status" className="mt-3 text-xs text-muted">{mediaMessage}</p>}
           </Card>
 
           <Card className="p-4 sm:p-5">
@@ -224,12 +328,6 @@ export default function ExerciseDetail() {
             ) : <p className="mt-3 text-sm text-muted">No skill relationship is recorded for this exercise yet.</p>}
           </Card>
 
-          {exercise.video_url && (
-            <Card className="p-4 sm:p-5">
-              <CardHeader title="Video reference" icon="Play" />
-              <a href={exercise.video_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-lime hover:text-lime-300">Open video reference<Icons.ArrowRight size={14} /></a>
-            </Card>
-          )}
         </aside>
       </div>
     </div>

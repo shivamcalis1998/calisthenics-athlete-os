@@ -25,7 +25,7 @@ function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
 }
 
 export async function GET() {
-  return withUser(async ({ supabase }) => {
+  return withUser(async ({ supabase, userId }) => {
     const [
       exercises,
       skills,
@@ -46,6 +46,7 @@ export async function GET() {
       exerciseSkillProfiles,
       userSkillSteps,
       userSkills,
+      userExerciseMedia,
     ] = await Promise.all([
       supabase.from('exercise_catalog').select('*').order('sort'),
       supabase.from('skill_catalog').select('*').order('sort'),
@@ -66,6 +67,7 @@ export async function GET() {
       supabase.from('exercise_skill_profiles').select('exercise_id,skill_id,role,confidence,progression_level,rationale'),
       supabase.from('user_skill_steps').select('skill_id,exercise_id').not('exercise_id', 'is', null),
       supabase.from('user_skills').select('skill_id,name'),
+      supabase.from('user_exercise_media').select('exercise_id,image_url,gif_url,video_url,media_items').eq('user_id', userId),
     ])
 
     // Attach each skill's ladder steps.
@@ -80,7 +82,7 @@ export async function GET() {
     const userSkillRows = optionalRows(userSkills)
     const skillNameById = new Map((skillRows as { id: string; name?: string }[]).map((s) => [s.id, s.name ?? s.id]))
     ;(userSkillRows as { skill_id: string; name: string }[]).forEach((skill) => skillNameById.set(skill.skill_id, skill.name || skill.skill_id))
-    const exerciseRows = must(exercises) as { id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null }[]
+    const exerciseRows = must(exercises) as { id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null; image_url?: string | null; gif_url?: string | null; video_url?: string | null; video_poster_url?: string | null; media_source_url?: string | null; media_license?: string | null }[]
     const categoryLinksByExercise = groupBy(categoryLinks, (link) => link.exercise_id)
     const relationshipsByExercise = new Map<string, Array<{ id: string; relatedId: string; relationship_type: string; direction: 'incoming' | 'outgoing'; notes?: string | null }>>()
     for (const link of relationshipRows as { id: string; source_exercise_id: string; target_exercise_id: string; relationship_type: string; notes?: string | null }[]) {
@@ -139,7 +141,9 @@ export async function GET() {
         }
       }
     }
+    const uploadedMediaByExercise = new Map((optionalRows(userExerciseMedia) as { exercise_id: string }[]).map((media: any) => [media.exercise_id, media]))
     const enhancedExercises = exerciseRows.map((exercise) => {
+      const uploadedMedia = uploadedMediaByExercise.get(exercise.id)
       const categories = (categoryLinksByExercise.get(exercise.id) ?? [])
         .sort((a, b) => a.sort_index - b.sort_index)
         .map((link) => categoryNameById.get(link.category_id))
@@ -168,7 +172,19 @@ export async function GET() {
             rationale: profile?.rationale,
           }
         })
-      return { ...exercise, categories: categories.length ? categories : [exercise.category ?? 'General'], related_exercises: relatedExercises, related_skills: relatedSkills }
+      return {
+        ...exercise,
+        ...(uploadedMedia ? {
+          library_media: {
+            image_url: exercise.image_url, gif_url: exercise.gif_url, video_url: exercise.video_url,
+            video_poster_url: exercise.video_poster_url, media_source_url: exercise.media_source_url, media_license: exercise.media_license,
+          },
+          image_url: uploadedMedia.image_url, gif_url: uploadedMedia.gif_url, video_url: uploadedMedia.video_url,
+          video_poster_url: null, media_source_url: null, media_license: null, user_uploaded_media: true,
+          user_media_items: (uploadedMedia.media_items ?? []).map(({ id, kind, url, created_at }: any) => ({ id, kind, url, created_at })),
+        } : {}),
+        categories: categories.length ? categories : [exercise.category ?? 'General'], related_exercises: relatedExercises, related_skills: relatedSkills,
+      }
     })
     const stepsBySkill = groupBy(steps, (step) => step.skill_id)
     const skillsWithSteps = skillRows.map((s) => ({

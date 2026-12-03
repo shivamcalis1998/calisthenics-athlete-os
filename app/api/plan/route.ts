@@ -12,12 +12,21 @@ import { withUser, json, readJson, must } from '@/lib/api/http'
 
 export const dynamic = 'force-dynamic'
 
-function mapExercise(e: any) {
+function mapExercise(e: any, catalog?: any, uploaded?: any) {
   return {
     id: e.id, name: e.name, metric: e.metric, sets: e.sets, reps: e.reps ?? undefined,
     holdSeconds: e.hold_seconds ?? undefined, restSeconds: e.rest_seconds,
     weightKg: e.weight_kg ?? undefined, notes: e.notes ?? undefined,
-    skillTag: e.skill_tag ?? undefined, imageUrl: e.image_url ?? undefined,
+    skillTag: e.skill_tag ?? undefined,
+    imageUrl: uploaded ? uploaded.image_url ?? undefined : catalog?.image_url ?? e.image_url ?? undefined,
+    gifUrl: uploaded ? uploaded.gif_url ?? undefined : catalog?.gif_url ?? e.gif_url ?? undefined,
+    videoUrl: uploaded ? uploaded.video_url ?? undefined : catalog?.video_url ?? e.video_url ?? undefined,
+    videoPosterUrl: uploaded ? undefined : catalog?.video_poster_url ?? e.video_poster_url ?? undefined,
+    movementPattern: catalog?.movement_pattern ?? undefined, userUploadedMedia: Boolean(uploaded),
+    libraryMedia: catalog ? {
+      image_url: catalog.image_url, gif_url: catalog.gif_url, video_url: catalog.video_url,
+      video_poster_url: catalog.video_poster_url, media_source_url: catalog.media_source_url, media_license: catalog.media_license,
+    } : undefined,
   }
 }
 
@@ -34,11 +43,22 @@ function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
 
 export async function GET() {
   return withUser(async ({ supabase, userId }) => {
-    const [days, sections, exs] = await Promise.all([
+    const [days, sections, exs, catalogResult, uploadedMediaResult] = await Promise.all([
       supabase.from('user_plan_days').select('*').eq('user_id', userId).order('sort'),
       supabase.from('user_plan_sections').select('*').eq('user_id', userId).order('sort'),
       supabase.from('user_plan_exercises').select('*').eq('user_id', userId).order('sort'),
+      supabase.from('exercise_catalog').select('id,name,image_url,gif_url,video_url,video_poster_url,media_source_url,media_license,movement_pattern'),
+      supabase.from('user_exercise_media').select('*').eq('user_id', userId),
     ])
+    const catalogRows = catalogResult.data ?? []
+    const uploadedMediaById = new Map((uploadedMediaResult.data ?? []).map((row: any) => [row.exercise_id, row]))
+    const mediaById = new Map(catalogRows.map((row: any) => [row.id, row]))
+    const mediaByName = new Map(catalogRows.map((row: any) => [row.name.trim().toLowerCase(), row]))
+    const mapWithMedia = (exercise: any) => mapExercise(
+      exercise,
+      mediaById.get(exercise.id) ?? mediaByName.get(exercise.name.trim().toLowerCase()),
+      uploadedMediaById.get(exercise.id) ?? uploadedMediaById.get(catalogRows.find((row: any) => row.name.trim().toLowerCase() === exercise.name.trim().toLowerCase())?.id),
+    )
     const secRows = must(sections) as any[]
     const exRows = must(exs) as any[]
     const sectionsByDay = groupBy(secRows, (row) => row.day_key)
@@ -49,13 +69,13 @@ export async function GET() {
       const daySecs = sectionsByDay.get(d.key) ?? []
       const builtSections = daySecs.map((s) => ({
         id: s.id, name: s.name,
-        exercises: (exercisesBySection.get(s.id) ?? []).filter((e) => e.day_key === d.key).map(mapExercise),
+        exercises: (exercisesBySection.get(s.id) ?? []).filter((e) => e.day_key === d.key).map(mapWithMedia),
       }))
       // Any exercises not attached to a known section → a trailing "Exercises" group.
       const daySectionIds = new Set(daySecs.map((section) => section.id))
       const orphan = (exercisesByDay.get(d.key) ?? []).filter((e) => !daySectionIds.has(e.section_id))
       if (orphan.length) {
-        builtSections.push({ id: `${d.key}-unsectioned`, name: 'Exercises', exercises: orphan.map(mapExercise) })
+        builtSections.push({ id: `${d.key}-unsectioned`, name: 'Exercises', exercises: orphan.map(mapWithMedia) })
       }
       return { key: d.key, label: d.label, title: d.title, focus: d.focus, isRest: d.is_rest, sections: builtSections }
     })
@@ -95,6 +115,7 @@ export async function PUT(req: Request) {
             hold_seconds: e.holdSeconds ?? null, rest_seconds: e.restSeconds ?? 90,
             weight_kg: e.weightKg ?? null, notes: e.notes ?? null,
             skill_tag: e.skillTag ?? null, image_url: e.imageUrl ?? null,
+            gif_url: e.gifUrl ?? null, video_url: e.videoUrl ?? null, video_poster_url: e.videoPosterUrl ?? null,
           }
           if (e.id) row.id = e.id
           exRows.push(row)

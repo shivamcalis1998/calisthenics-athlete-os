@@ -111,6 +111,7 @@ export const api = {
 
   // reference data + whole-state bootstrap + onboarding
   catalog: () => get<any>('/api/catalog'),
+  refreshCatalog: () => { invalidate(['/api/catalog', '/api/plan']); return get<any>('/api/catalog') },
   dashboard: () => get<any>('/api/dashboard'),
   progress: () => get<any>('/api/progress'),
   bootstrap: () => getWithSkillHistorySync<any>('/api/bootstrap'),

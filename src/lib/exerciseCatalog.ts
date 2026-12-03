@@ -16,6 +16,23 @@ export interface ExerciseLibrarySkill {
   rationale?: string
 }
 
+export interface UserExerciseMediaItem {
+  id: string
+  kind: 'image' | 'gif' | 'video'
+  url: string
+  path?: string
+  created_at?: string
+}
+
+export interface ExerciseLibraryMedia {
+  image_url?: string | null
+  gif_url?: string | null
+  video_url?: string | null
+  video_poster_url?: string | null
+  media_source_url?: string | null
+  media_license?: string | null
+}
+
 export interface ExerciseLibraryItem {
   id: string
   name: string
@@ -41,9 +58,21 @@ export interface ExerciseLibraryItem {
   common_mistakes?: string[] | null
   safety_notes?: string | null
   image_url?: string | null
+  gif_url?: string | null
   video_url?: string | null
+  video_poster_url?: string | null
+  media_source_url?: string | null
+  media_license?: string | null
+  user_uploaded_media?: boolean
+  user_media_items?: UserExerciseMediaItem[]
+  library_media?: ExerciseLibraryMedia
   related_exercises: ExerciseLibraryLink[]
   related_skills: ExerciseLibrarySkill[]
+}
+
+export function exercisePrimaryVisual(exercise: ExerciseLibraryItem): ExerciseLibraryMedia | ExerciseLibraryItem {
+  const library = exercise.library_media
+  return library && Boolean(library.image_url || library.gif_url || library.video_url) ? library : exercise
 }
 
 export function exerciseHowToSteps(exercise: ExerciseLibraryItem): string[] {

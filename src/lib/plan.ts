@@ -4,6 +4,16 @@
 // ============================================================================
 export type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
+export interface PlanVisualMedia {
+  image_url?: string | null
+  gif_url?: string | null
+  video_url?: string | null
+  video_poster_url?: string | null
+  media_source_url?: string | null
+  media_license?: string | null
+  user_uploaded_media?: boolean
+}
+
 export interface PlanExercise {
   id: string
   name: string
@@ -16,9 +26,24 @@ export interface PlanExercise {
   notes?: string
   skillTag?: string
   imageUrl?: string
+  gifUrl?: string
+  videoUrl?: string
+  videoPosterUrl?: string
+  movementPattern?: string
+  userUploadedMedia?: boolean
+  libraryMedia?: PlanVisualMedia
 }
 export interface PlanSection { id: string; name: string; exercises: PlanExercise[] }
 export interface PlanDay { key: string; label: string; title: string; focus: string; isRest: boolean; sections: PlanSection[] }
+
+export function planExerciseVisualMedia(exercise: PlanExercise): PlanVisualMedia {
+  const library = exercise.libraryMedia
+  if (library && (library.image_url || library.gif_url || library.video_url)) return library
+  return {
+    image_url: exercise.imageUrl, gif_url: exercise.gifUrl, video_url: exercise.videoUrl,
+    video_poster_url: exercise.videoPosterUrl, user_uploaded_media: exercise.userUploadedMedia,
+  }
+}
 
 export const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 

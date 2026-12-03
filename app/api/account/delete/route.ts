@@ -13,9 +13,21 @@ export async function POST() {
     // Best-effort: clear the user's uploaded images via the Storage API first
     // (raw DELETE on storage.objects is blocked, and FKs don't cascade to it).
     try {
-      const { data: files } = await supabase.storage.from('exercise-images').list(userId)
-      if (files && files.length) {
-        await supabase.storage.from('exercise-images').remove(files.map((f) => `${userId}/${f.name}`))
+      const bucket = supabase.storage.from('exercise-images')
+      const folders = [userId]
+      const paths: string[] = []
+      while (folders.length) {
+        const folder = folders.pop()!
+        const { data: entries, error: listError } = await bucket.list(folder, { limit: 1000 })
+        if (listError) throw listError
+        for (const entry of entries ?? []) {
+          const path = `${folder}/${entry.name}`
+          if (entry.id) paths.push(path)
+          else folders.push(path)
+        }
+      }
+      for (let index = 0; index < paths.length; index += 100) {
+        await bucket.remove(paths.slice(index, index + 100))
       }
     } catch {
       /* ignore — image cleanup is non-critical */

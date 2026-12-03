@@ -30,6 +30,7 @@ const P: Record<string, any> = {
     `<path d="M${x - 14} 0V${y1}M${x + 14} 0V${y1}" stroke="#555a5d" stroke-width="3"/><circle cx="${x - 14}" cy="${y1 + 8}" r="8" fill="none" stroke="#9a9fa2" stroke-width="3"/><circle cx="${x + 14}" cy="${y1 + 8}" r="8" fill="none" stroke="#9a9fa2" stroke-width="3"/>`,
   _para: (x: number) =>
     `<path d="M${x - 22} 168h44M${x - 16} 168v8M${x + 16} 168v8" stroke="#8a8f92" stroke-width="5" stroke-linecap="round"/>`,
+  _dipBars: () => '<path d="M138 82v96M182 82v96M110 82h100" stroke="#8a8f92" stroke-width="5" stroke-linecap="round"/>',
   _wall: (x: number) =>
     `<rect x="${x}" y="0" width="${320 - x}" height="176" fill="#15181a"/><path d="M${x} 0V176" stroke="rgba(255,255,255,.14)"/>`,
   _pole: (x: number) => `<rect x="${x - 3}" y="8" width="6" height="168" rx="3" fill="#8a8f92"/>`,
@@ -39,6 +40,8 @@ const P: Record<string, any> = {
 
 const D: Record<string, PoseDef> = {
   plancheLean: { props: 'F+para(150)', s: [178, 112], h: [100, 132], hd: [200, 104], far: [[10, 172, 112, 146, 168], [13, 100, 132, 22, 146]], near: [[10, 178, 112, 150, 168], [13, 100, 132, 24, 150]], guide: [24, 150, 200, 104] },
+  fullPlanche: { props: 'F', s: [94, 126], h: [174, 126], hd: [76, 130], far: [[10, 94, 126, 24, 154], [13, 174, 126, 246, 112]], near: [[10, 94, 126, 24, 160], [13, 174, 126, 250, 138]], guide: [24, 157, 94, 126, 174, 126, 250, 125] },
+  straddlePlanche: { props: 'F', s: [94, 126], h: [174, 126], hd: [76, 130], far: [[10, 94, 126, 24, 154], [13, 174, 126, 238, 92]], near: [[10, 94, 126, 24, 160], [13, 174, 126, 238, 160]], guide: [24, 157, 94, 126, 174, 126] },
   tuckPlanche: { props: 'F+para(176)', s: [192, 106], h: [150, 108], hd: [214, 98], far: [[10, 186, 106, 172, 168]], near: [[10, 192, 106, 178, 168], [13, 150, 108, 180, 124, 142, 130]], guide: [110, 106, 216, 106] },
   frog: { props: 'F+para(170)', s: [178, 118], h: [132, 96], hd: [198, 106], far: [], near: [[10, 178, 118, 192, 146, 170, 168], [13, 132, 96, 186, 138, 140, 114]], guide: null },
   psPush: { props: 'F', s: [182, 126], h: [100, 142], hd: [204, 120], far: [[10, 176, 126, 168, 152, 146, 168]], near: [[10, 182, 126, 176, 152, 150, 168], [13, 100, 142, 26, 156]], guide: [26, 156, 204, 120] },
@@ -67,6 +70,9 @@ const D: Record<string, PoseDef> = {
   tuckFL: { props: 'bar(36)', s: [214, 68], h: [160, 72], hd: [234, 68], far: [], near: [[10, 214, 68, 220, 36], [13, 160, 72, 186, 94, 150, 102]], guide: null },
   frontLever: { props: 'bar(36)', s: [224, 68], h: [140, 70], hd: [244, 70], far: [], near: [[10, 224, 68, 224, 36], [13, 140, 70, 44, 72]], guide: [44, 70, 246, 70] },
   backLever: { props: 'bar(36)', s: [206, 82], h: [132, 74], hd: [216, 98], far: [], near: [[10, 206, 82, 216, 58, 224, 36], [13, 132, 74, 44, 70]], guide: [44, 70, 216, 90] },
+  tuckBL: { props: 'bar(36)', s: [206, 82], h: [142, 76], hd: [216, 98], far: [], near: [[10, 206, 82, 216, 58, 224, 36], [13, 142, 76, 164, 100, 146, 112]], guide: null },
+  tuckFlag: { props: 'pole(110)', s: [122, 90], h: [190, 88], hd: [124, 70], far: [[10, 122, 90, 110, 66]], near: [[10, 122, 90, 110, 114], [13, 190, 88, 228, 108, 250, 126]], guide: null },
+  dip: { props: 'F+dipBars', s: [160, 76], h: [160, 126], hd: [164, 58], far: [[10, 160, 76, 138, 96, 138, 132]], near: [[10, 160, 76, 182, 96, 182, 132], [13, 160, 126, 160, 154, 146, 174]], guide: null },
   humanFlag: { props: 'pole(110)', s: [122, 90], h: [190, 88], hd: [124, 70], far: [[10, 122, 90, 110, 66]], near: [[10, 122, 90, 110, 114], [13, 190, 88, 272, 86]], guide: [122, 90, 272, 86] },
   oneArm: { props: 'bar(36)', s: [172, 76], h: [172, 124], hd: [168, 52], far: [[10, 172, 76, 190, 104, 196, 126]], near: [[10, 172, 76, 190, 56, 170, 36], [13, 172, 124, 172, 176]], guide: null },
   skipping: { props: 'F+rope', s: [160, 76], h: [160, 124], hd: [160, 58], far: [], near: [[10, 160, 76, 186, 98, 200, 108], [13, 160, 124, 158, 150, 160, 168]], guide: null },
@@ -166,7 +172,8 @@ export function isPhoto(vis: string): boolean {
 export function Visual({ vis, alt, className, pos, fit }: { vis: string; alt: string; className?: string; pos?: string; fit?: boolean }) {
   if (isPhoto(vis)) {
     const key = vis.slice(4)
-    const src = IMG[key] ?? IMG.planche
+    const src = IMG[key]
+    if (!src) return <Pose name={key} label={alt} fit={fit} className={className} />
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img

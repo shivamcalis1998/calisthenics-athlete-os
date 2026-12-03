@@ -10,13 +10,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { cacheGet, cacheSet, cacheHas } from '@/lib/cache'
 import { Icons } from '@/components/icons'
+import { ExerciseMedia } from '@/components/ExerciseMedia'
 import {
   Button, Card, Modal, Input, Textarea, Select, Field, Badge, EmptyState, PageHeader,
 } from '@/components/ui'
 import { Stagger } from '@/components/motion'
 import { PlanSkeleton } from '@/components/skeletons'
 import { SKILL_LIBRARY } from '@/data/skillLibrary'
-import { orderDays, dayOrderIndex } from '@/lib/plan'
+import { orderDays, dayOrderIndex, planExerciseVisualMedia, type PlanVisualMedia } from '@/lib/plan'
 
 type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
@@ -31,6 +32,12 @@ interface Exercise {
   notes?: string
   skillTag?: string
   imageUrl?: string
+  gifUrl?: string
+  videoUrl?: string
+  videoPosterUrl?: string
+  movementPattern?: string
+  userUploadedMedia?: boolean
+  libraryMedia?: PlanVisualMedia
 }
 interface Section { id: string; name: string; exercises: Exercise[] }
 interface Day { key: string; label: string; title: string; focus: string; isRest: boolean; sections: Section[] }
@@ -145,6 +152,19 @@ export default function PlanBuilder() {
 
   useEffect(() => {
     void load()
+  }, [load])
+
+  useEffect(() => {
+    const refreshMedia = () => {
+      void api.refreshCatalog().then(async (result) => {
+        const exercises = (result.exercises ?? []) as CatalogExercise[]
+        setCatalog(exercises)
+        cacheSet('catalog-ex', exercises)
+        await load()
+      }).catch(() => undefined)
+    }
+    window.addEventListener('exercise-media-updated', refreshMedia)
+    return () => window.removeEventListener('exercise-media-updated', refreshMedia)
   }, [load])
 
   const save = async () => {
@@ -320,14 +340,7 @@ export default function PlanBuilder() {
               <div className="divide-y divide-line">
                 {s.exercises.map((ex, ei) => (
                   <div key={ex.id} className="flex items-center gap-3 px-4 py-2.5">
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink-600">
-                      {ex.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={ex.imageUrl} alt="" className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center text-muted-soft"><Icons.Dumbbell size={16} /></span>
-                      )}
-                    </div>
+                    <ExerciseMedia media={planExerciseVisualMedia(ex)} title={ex.name || 'Exercise'} movementPattern={ex.movementPattern} compact className="h-11 w-11 shrink-0 rounded-lg border border-line" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-white">{ex.name || 'Untitled exercise'}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">

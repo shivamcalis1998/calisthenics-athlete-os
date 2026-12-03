@@ -50,6 +50,14 @@ skill-specific ranks, then checks the saved set target before it advances a
 rung. The seed also repairs the L-sit and dragon-flag chains and queues old
 workouts for safe batched reconciliation.
 
+To add exercise media with exact title matches, configure
+`SUPABASE_SERVICE_ROLE_KEY` locally and run
+`npm run import:exercise-media -- --apply`. The importer checks free-exercise-db,
+RepDB, and wger, preserves existing images and videos, skips ambiguous or
+unmatched names, records source/license metadata, and writes references to the
+shared exercise catalog. It never matches by movement category alone. RepDB
+requires an in-app attribution link, which appears in the app footer.
+
 ## Schema files (`schema/`)
 
 | File | Domain |
@@ -80,6 +88,7 @@ workouts for safe batched reconciliation.
 | `24_session_target_sets.sql` | preserve planned set counts in completed workout logs |
 | `25_usage_session_history.sql` | expose every session and logged set in User Usage history |
 | `26_intelligent_skill_sync.sql` | connect catalog exercises to skill usage and ladder rungs; create a resumable, batched sync for existing sessions |
+| `27_exercise_visual_media.sql` | GIF and video poster references for catalog exercises and workout plan snapshots |
 | `19_grants.sql` | role grants for every table and function; apply after all schema files |
 
 Schema 26 does not scan the full workout history inside the migration. After it
@@ -136,3 +145,14 @@ endpoints (via `src/lib/api/client.ts`) instead of `src/data/*.ts` and the old
 `loadCloudState`/`saveCloudState` JSONB path — is intentionally a separate step.
 The backend contract above is stable and typed to the existing
 `src/store/types.ts` shapes to make that swap mechanical.
+
+## Personal exercise media
+
+Signed-in users can upload multiple personal photos, GIFs, and short videos for a
+catalog exercise from its detail page. The detail media area is swipeable and
+horizontally scrollable. The uploads are stored in the existing
+`exercise-images` bucket and reused as that user's media override in the
+Exercise Library, plan, and workout views. Apply `schema/28_user_exercise_media.sql`
+and `schema/29_exercise_media_gallery.sql` in the Supabase SQL Editor before
+using uploads (or rerun `all_in_one.sql`; both migrations are included at the
+end of part 12).
