@@ -2,26 +2,33 @@
 import { useEffect, useState } from 'react'
 
 export function AIProviderSettings() {
-  const [admin,setAdmin] = useState(false)
+  const [ready,setReady] = useState(false)
   const [provider,setProvider] = useState('gemini')
   const [key,setKey] = useState('')
-  const [message,setMessage] = useState('')
+  const [message,setMessage] = useState('Checking access…')
   const [busy,setBusy] = useState(false)
   useEffect(() => {
     let active = true
     fetch('/api/settings/ai',{cache:'no-store'}).then(async r => {
-      if (r.status === 403 || r.status === 401) return
+      if (!active) return
+      if (r.status === 401) {
+        setMessage('Sign in to manage the workout coach.')
+        return
+      }
       const data = await r.json()
       if (!active) return
-      setAdmin(true)
       if (r.ok) {
+        setReady(true)
         setProvider(data.provider)
         setMessage(data.configured ? 'Active provider: ' + data.provider : 'No key configured.')
       } else setMessage(data.error || 'Settings unavailable.')
-    }).catch(() => {})
+    }).catch(() => { if (active) setMessage('Could not load provider settings. Refresh to try again.') })
     return () => { active = false }
   },[])
-  if (!admin) return null
+  if (!ready) return <section className="my-4 space-y-2 rounded-xl border border-line bg-ink-800 p-4">
+    <h2 className="font-semibold">Workout coach provider</h2>
+    <p role="status" className="text-sm text-muted">{message}</p>
+  </section>
   return <form className="my-4 space-y-3 rounded-xl border border-line bg-ink-800 p-4" onSubmit={async event => {
     event.preventDefault()
     setBusy(true)

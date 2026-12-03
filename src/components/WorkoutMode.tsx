@@ -211,7 +211,7 @@ export default function WorkoutMode({
     void fetch('/api/form-coach').then(async (response) => {
       const body = await response.json()
       if (!response.ok) throw new Error(body.error || 'Could not check AI coach settings.')
-      if (!body.configured) throw new Error('Ask an admin to configure the workout coach in Settings.')
+      if (!body.configured) throw new Error('Set the workout coach provider and API key in Settings.')
       if (disposed) return null
       return navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 } }, audio: false })
     })
@@ -853,7 +853,7 @@ export default function WorkoutMode({
                   {w.phase === 'rest' ? <span className="hidden shrink-0 rounded-lg border border-amber-200/20 bg-amber-200/10 px-2.5 py-1.5 text-[10px] text-amber-100 max-sm:inline-flex">REST LEFT <b className="ml-1 font-mono tabular-nums">{fmt(w.rest)}</b></span> : cur.restSeconds > 0 && <span className="hidden shrink-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px] text-white/70 max-sm:inline-flex">REST AFTER SET <b className="ml-1 font-mono tabular-nums text-white">{fmt(cur.restSeconds)}</b></span>}
                   <span className="min-w-0 flex-1 truncate rounded-lg border border-lime/20 bg-lime/5 px-2.5 py-1.5 text-[10px] text-white/80">NEXT <b className="ml-1 font-semibold text-lime">{next?.name ?? 'Workout finish'}</b>{next && <span className="ml-1 text-white/50">· {targetLabel(next)}</span>}</span>
                 </div>
-                <p className="hidden text-[10px] leading-relaxed text-muted sm:block">Camera frames are sent to the AI provider selected by your platform admin.</p>
+                <p className="hidden text-[10px] leading-relaxed text-muted sm:block">Camera frames are sent to the AI provider selected in Settings.</p>
               </div>
             </section>}
 

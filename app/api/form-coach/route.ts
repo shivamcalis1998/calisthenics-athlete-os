@@ -10,7 +10,7 @@ export async function GET() {
 export async function POST(req: Request) {
   return withUser(async ({supabase}) => {
     const {provider,key} = await config(supabase)
-    if (!key) return apiError('Ask an admin to configure the workout coach in Settings.', 503)
+    if (!key) return apiError('Set the workout coach provider and API key in Settings.', 503)
     const { exercise, instructions, frames, image, landmarks, coverage } = await readJson<{ exercise?: string; instructions?: string; frames?: Array<{ image: string; landmarks: Array<{ x: number; y: number; visibility: number }> }>; image?: string; landmarks?: Array<{ x: number; y: number; visibility: number }>; coverage?: { visible: number; total: number; parts: string[] } }>(req)
     const samples = Array.isArray(frames) ? frames.slice(-3) : image ? [{ image, landmarks: landmarks ?? [] }] : []
     if (!exercise?.trim() || !samples.length || samples.some((frame) => !frame?.image || !/^[A-Za-z0-9+/]+=*$/.test(frame.image) || frame.image.length > 1_500_000)) return apiError('A movement name and recent camera frames are required.', 400)
