@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 export type Provider = 'gemini' | 'openai' | 'anthropic'
 function secret() {
   const key = Buffer.from(process.env.AI_SETTINGS_ENCRYPTION_KEY ?? '', 'base64')
-  if (key.length !== 32) throw new Error('Configure AI_SETTINGS_ENCRYPTION_KEY with a base64 encoded 32-byte secret.')
+  if (key.length !== 32) throw new Error('This deployment needs its server encryption key before it can use or save coach credentials. Contact the site owner.')
   return key
 }
 export function seal(provider: Provider, key: string) {
