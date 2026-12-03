@@ -6,7 +6,7 @@ import { Card } from '@/components/ui'
 import { Icons } from '@/components/icons'
 
 type Review = { id: string; exercise: string; instructions: string; createdAt: string; reps: number; cues: string[]; metrics: Record<string, number> }
-type CatalogMovement = { name: string; instructions?: string; instruction_steps?: string[]; technique_cues?: string[] }
+type CatalogMovement = { name: string; category?: string; instructions?: string; instruction_steps?: string[]; technique_cues?: string[] }
 type Point = { x: number; y: number; visibility?: number }
 type Frame = { points: Point[]; elbow: number; hip: number; knee: number }
 const STORE = 'athlete-os-form-reviews-v1'
@@ -30,6 +30,11 @@ function FormReviewInner() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [exercise, setExercise] = useState('Push-up')
   const [instructions, setInstructions] = useState('Keep your body in a straight line. Lower under control, then press to full arm extension.')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('')
+  const [page, setPage] = useState(0)
+  const pickerButton = useRef<HTMLButtonElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -53,9 +58,9 @@ function FormReviewInner() {
   function selectCatalogMovement(name: string) {
     setExercise(name)
     const movement = catalog.find(item => item.name.toLowerCase() === name.trim().toLowerCase())
-    if (!movement) return
+    if (!movement) { setInstructions(''); return }
     const guide = [movement.instructions, ...(movement.instruction_steps ?? []), ...(movement.technique_cues ?? [])].filter(Boolean).join('\n')
-    if (guide) setInstructions(guide)
+    setInstructions(guide)
   }
   useEffect(() => {
     const name = params.get('exercise')
@@ -158,12 +163,63 @@ function FormReviewInner() {
     finally { detector?.close(); setBusy(false) }
   }
 
+  const search = query.trim().toLowerCase()
+  const categories = Array.from(new Set(catalog.map(item => item.category).filter((c): c is string => Boolean(c)))).sort()
+  const matches = catalog.filter(item => (!category || item.category === category) && item.name.toLowerCase().includes(search))
+    .sort((a,b) => Number(b.name.toLowerCase().startsWith(search)) - Number(a.name.toLowerCase().startsWith(search)) || a.name.localeCompare(b.name))
+  const pageSize = 8
+  const start = page * pageSize
+  const visibleMatches = matches.slice(start, start + pageSize)
+  function closePicker() {
+    setPickerOpen(false)
+    pickerButton.current?.focus()
+  }
+  function choose(name: string) {
+    if (exercise !== name) selectCatalogMovement(name)
+    setResult(null)
+    setError('')
+    closePicker()
+  }
+
   return <div className="mx-auto w-full max-w-5xl pb-20">
-    <div className="mb-5"><p className="text-xs font-bold uppercase tracking-[.16em] text-lime">Movement intelligence</p><h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">Form Coach</h1><p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">Review a clip for any exercise in your plan. Pose landmarks are checked against the exercise name and your technique instructions. Feedback is a training aid, not a definitive form or injury assessment.</p></div>
+    <header className="mb-5"><h1 className="text-2xl font-bold text-white sm:text-3xl">Form Coach</h1><p className="mt-1 text-sm text-muted">Choose an exercise and upload a clip to review your technique.</p></header>
     <div className="grid gap-4 lg:grid-cols-[1.2fr_.8fr]">
       <Card className="space-y-4 p-4 sm:p-5">
-        <label className="block text-xs font-semibold text-muted">Exercise from your library<input list="form-coach-exercises" value={exercise} onChange={e => selectCatalogMovement(e.target.value)} placeholder="Search all exercises or enter a custom movement" className="mt-1.5 h-11 w-full rounded-xl border border-line bg-black/20 px-3 text-sm text-white outline-none focus:border-lime/50" /><datalist id="form-coach-exercises">{catalog.map(item => <option key={item.name} value={item.name} />)}</datalist><span className="mt-1 block text-[10px] text-muted">{catalog.length ? `${catalog.length} library movements available; custom plan exercises work too.` : 'Loading exercise library…'}</span></label>
-        <label className="block text-xs font-semibold text-muted">Technique instructions<textarea value={instructions} onChange={e => setInstructions(e.target.value)} rows={3} placeholder="What should the athlete focus on? Add cues from your plan." className="mt-1.5 w-full resize-y rounded-xl border border-line bg-black/20 p-3 text-sm leading-relaxed text-white outline-none focus:border-lime/50" /></label>
+        <div onKeyDown={event => { if (pickerOpen && event.key === 'Escape') closePicker() }}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false) }}>
+          <span className="text-xs font-semibold text-muted">Exercise</span>
+          <button type="button" ref={pickerButton} disabled={busy} aria-expanded={pickerOpen} aria-controls="exercise-search"
+            onClick={() => { setQuery(''); setCategory(''); setPage(0); setPickerOpen(open => !open) }}
+            className="mt-1.5 flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-line bg-ink-800 px-4 text-left focus-visible:outline-lime">
+            <strong className="text-sm text-white">{exercise}</strong><span className="shrink-0 text-xs text-lime">{pickerOpen ? 'Close library' : catalog.length ? `Browse ${catalog.length} exercises` : 'Browse library'}</span>
+          </button>
+          {pickerOpen && <div id="exercise-search" className="mt-2 rounded-xl border border-line bg-ink-800 p-2">
+            <input autoFocus type="search" aria-label="Search exercises" placeholder="Search exercises" value={query}
+              onChange={event => { setQuery(event.target.value); setPage(0) }} className="h-11 w-full rounded-lg border border-line bg-black/30 px-3 text-base text-white" />
+            {categories.length > 0 && <select aria-label="Filter exercises by category" value={category}
+              onChange={event => { setCategory(event.target.value); setPage(0) }}
+              className="mt-2 min-h-11 w-full rounded-lg border border-line bg-ink-800 px-3 text-sm text-white">
+              <option value="">All categories</option>
+              {categories.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>}
+            <ul key={start} className="mt-1 max-h-56 overflow-y-auto">{visibleMatches.map(item => <li key={item.name}>
+              <button type="button" onClick={() => choose(item.name)} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-white/5 focus-visible:outline-lime">
+                {item.name}{item.name === exercise && <Icons.Check size={16} className="text-lime" />}
+              </button></li>)}</ul>
+            <div className="flex items-center justify-between gap-2 border-t border-line px-2">
+              <span role="status" className="py-2 text-xs text-muted">{matches.length ? `${start + 1}–${Math.min(start + pageSize, matches.length)} of ${matches.length}` : 'No matching exercises'}</span>
+              {matches.length > pageSize && <div className="flex gap-2 text-xs text-lime">
+                <button type="button" disabled={!page} className="min-h-11 px-2 disabled:opacity-35" onClick={() => setPage(page - 1)}>Previous</button>
+                <button type="button" disabled={start + pageSize >= matches.length} className="min-h-11 px-2 disabled:opacity-35" onClick={() => setPage(page + 1)}>Next</button>
+              </div>}
+            </div>
+            {search && !catalog.some(item => item.name.toLowerCase() === search) && <button type="button" className="min-h-11 px-3 text-left text-sm text-lime" onClick={() => choose(query.trim())}>Use {query.trim()} as a custom exercise</button>}
+          </div>}
+        </div>
+        <details className="rounded-xl border border-line px-4">
+          <summary className="cursor-pointer py-3 text-sm text-white">Technique cues</summary>
+          <textarea aria-label="Edit technique cues" value={instructions} onChange={e => setInstructions(e.target.value)} rows={4} placeholder="Add a cue to focus on" className="mb-3 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-base leading-relaxed text-white" />
+        </details>
         <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/15 bg-white/[.025] p-3 text-sm text-white hover:border-lime/40"><Icons.Upload size={18} className="text-lime"/><span className="min-w-0 flex-1 truncate">{file ? file.name : 'Choose a side-view workout video'}</span><span className="text-[11px] text-muted">MP4, WebM · max 150 MB</span><input type="file" accept="video/mp4,video/webm,video/quicktime" className="sr-only" onChange={e => { setFile(e.target.files?.[0] ?? null); setResult(null) }} /></label>
         {url && <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-black"><video ref={videoRef} src={url} controls playsInline className="max-h-[420px] w-full object-contain"/><canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${result ? 'block' : 'hidden'}`} /></div>}
         <button onClick={() => void analyze()} disabled={!file || busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 text-sm font-bold text-ink-900 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <><Icons.Activity size={17} className="animate-pulse"/>Analyzing body position…</> : <><Icons.Sparkles size={17}/>Analyze form</>}</button>
