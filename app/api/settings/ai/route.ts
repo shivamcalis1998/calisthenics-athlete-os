@@ -1,10 +1,11 @@
 import { withUser, json, apiError, readJson } from '@/lib/api/http'
-import { config, seal, type Provider } from '@/lib/api/ai-provider'
+import { canEncrypt, seal, type Provider } from '@/lib/api/ai-provider'
 export const dynamic = 'force-dynamic'
 export function GET() {
   return withUser(async ({supabase}) => {
-    const settings = await config(supabase)
-    return json({provider:settings.provider, configured:Boolean(settings.key)})
+    const {data,error} = await supabase.from('platform_ai').select('provider').eq('id',1).maybeSingle()
+    if (error) return apiError('Could not load the shared coach settings. Check the platform AI migration.',503)
+    return json({provider:data?.provider ?? 'gemini', configured:Boolean(data || process.env.GEMINI_API_KEY), canSave:canEncrypt()})
   })
 }
 export function POST(req: Request) {

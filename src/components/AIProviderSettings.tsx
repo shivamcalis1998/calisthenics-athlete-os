@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 export function AIProviderSettings() {
   const [ready,setReady] = useState(false)
+  const [canSave,setCanSave] = useState(false)
   const [provider,setProvider] = useState('gemini')
   const [key,setKey] = useState('')
   const [message,setMessage] = useState('Checking access…')
@@ -19,8 +20,9 @@ export function AIProviderSettings() {
       if (!active) return
       if (r.ok) {
         setReady(true)
+        setCanSave(data.canSave === true)
         setProvider(data.provider)
-        setMessage(data.configured ? 'Active provider: ' + data.provider : 'No key configured.')
+        setMessage(data.canSave ? (data.configured ? 'Active provider: ' + data.provider : 'No key configured.') : 'To enable key changes, set AI_SETTINGS_ENCRYPTION_KEY on the server to the value from .env.local and redeploy.')
       } else setMessage(data.error || 'Settings unavailable.')
     }).catch(() => { if (active) setMessage('Could not load provider settings. Refresh to try again.') })
     return () => { active = false }
@@ -43,14 +45,14 @@ export function AIProviderSettings() {
   }}>
     <h2 className="font-semibold">Workout coach provider</h2>
     <label className="block text-sm">Platform provider
-      <select disabled={busy} className="ml-2 rounded bg-ink-700 p-2" value={provider} onChange={e=>{setProvider(e.target.value);setKey('')}}>
+      <select disabled={busy || !canSave} className="ml-2 rounded bg-ink-700 p-2" value={provider} onChange={e=>{setProvider(e.target.value);setKey('')}}>
         <option value="gemini">Google Gemini</option><option value="openai">OpenAI GPT</option><option value="anthropic">Anthropic Claude</option>
       </select>
     </label>
     <label className="block text-sm">Provider API key
-      <input required disabled={busy} type="password" autoComplete="off" className="mt-1 block w-full rounded bg-ink-700 p-2" value={key} onChange={e=>setKey(e.target.value)} />
+      <input required disabled={busy || !canSave} type="password" autoComplete="off" className="mt-1 block w-full rounded bg-ink-700 p-2" value={key} onChange={e=>setKey(e.target.value)} />
     </label>
-    <button disabled={busy || !key.trim()} className="rounded bg-lime px-3 py-2 text-sm font-semibold text-black disabled:opacity-50">{busy ? 'Saving...' : 'Activate for all workouts'}</button>
+    <button disabled={busy || !canSave || !key.trim()} className="rounded bg-lime px-3 py-2 text-sm font-semibold text-black disabled:opacity-50">{busy ? 'Saving...' : 'Activate for all workouts'}</button>
     <p role="status" className="text-xs text-muted">{message}</p>
   </form>
 }
