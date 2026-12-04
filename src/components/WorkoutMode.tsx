@@ -1,5 +1,7 @@
 'use client'
 
+import { loadPoseRuntime } from '@/lib/poseRuntime'
+
 // ============================================================================
 // WorkoutMode — full-screen guided trainer, backend-driven.
 // Records ACTUAL performance per set (reps / weight / hold seconds), saves a
@@ -196,16 +198,9 @@ export default function WorkoutMode({
     const edges = [[0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],[9,10],[0,11],[0,12],[11,12],[11,13],[13,15],[15,17],[15,19],[15,21],[17,19],[12,14],[14,16],[16,18],[16,20],[16,22],[18,20],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[27,31],[29,31],[24,26],[26,28],[28,30],[28,32],[30,32]]
     async function start(cpuOnly = false) {
       try {
-        const importModule = new Function('url', 'return import(url)') as (url: string) => Promise<any>
-        const { FilesetResolver, PoseLandmarker } = await importModule('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs')
-        const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm')
-        const baseOptions = { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }
-        const create = (delegate: 'CPU' | 'GPU') => PoseLandmarker.createFromOptions(files, { baseOptions: { ...baseOptions, delegate }, runningMode: 'VIDEO', numPoses: 1 })
-        if (cpuOnly) detector = await create('CPU')
-        else {
-          try { detector = await create('GPU') }
-          catch { cpuOnly = true; detector = await create('CPU') }
-        }
+        const runtime = await loadPoseRuntime(cpuOnly)
+        detector = runtime.detector
+        cpuOnly = runtime.cpuOnly
         if (cancelled) { detector?.close(); return }
         setPoseStatus('searching')
         shownStatus = 'searching'
@@ -800,7 +795,7 @@ export default function WorkoutMode({
               <div id="camera-details" className={`max-h-[40dvh] shrink-0 space-y-2.5 overflow-y-auto bg-black/95 p-3.5 ${cameraMenu ? 'block' : 'hidden'}`}>
                 <div className="flex items-center justify-between gap-3"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-lime">AI coach · {cur.name}</p><div className="flex items-center gap-2"><button onClick={() => setCoachVoiceOn(value => !value)} className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/80">Voice corrections {coachVoiceOn ? 'on' : 'off'}</button><span className="text-[10px] text-muted">{coachBusy ? 'Analyzing…' : coachFeedback ? `${coachFeedback.confidence} confidence` : 'Waiting for cue'}</span></div></div>
                 {poseStatus === 'unavailable' && poseError && <p role="status" className="text-[11px] leading-relaxed text-amber-200">Pose markers could not start: {poseError}</p>}
-                {liveCue && <p className="text-xs text-white/80"><strong>Live</strong> · {liveCue}</p>}
+                {liveCue && (poseStatus === 'tracking' || poseStatus === 'searching') && <p className="text-xs text-white/80"><strong>Live</strong> · {liveCue}</p>}
                 <p aria-live="polite" className={`text-sm leading-relaxed ${coachFeedback?.status === 'adjust' ? 'text-amber-100' : 'text-white'}`}>{coachError || (coachFeedback?.feedback ? `AI cue · ${coachFeedback.feedback}` : coachBusy ? 'Reviewing your movement…' : 'Waiting for a movement sample.')}</p>
                 <p className="text-[10px] leading-relaxed text-muted">Camera frames are sent to the AI provider selected in Settings for coaching.</p>
               </div>

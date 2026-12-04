@@ -1,5 +1,7 @@
 'use client'
 
+import { loadPoseRuntime } from '@/lib/poseRuntime'
+
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { trackingMetric, type Metric } from '@/lib/plan'
@@ -116,12 +118,7 @@ function FormReviewInner() {
       if (file.size > 150 * 1024 * 1024) throw new Error('Choose a video under 150 MB.')
       await new Promise<void>((resolve, reject) => { if (video.readyState >= 1) resolve(); else { video.onloadedmetadata = () => resolve(); video.onerror = () => reject(new Error('This video could not be opened.')) } })
       if (!Number.isFinite(video.duration) || video.duration < 1) throw new Error('Choose a video at least one second long.')
-      const importModule = new Function('url', 'return import(url)') as (url: string) => Promise<any>
-      const { FilesetResolver, PoseLandmarker } = await importModule('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs')
-      const fileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm')
-      const options = { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }, runningMode: 'VIDEO' as const, numPoses: 1 }
-      try { detector = await PoseLandmarker.createFromOptions(fileset, { ...options, baseOptions: { ...options.baseOptions, delegate: 'GPU' } }) }
-      catch { detector = await PoseLandmarker.createFromOptions(fileset, { ...options, baseOptions: { ...options.baseOptions, delegate: 'CPU' } }) }
+      detector = (await loadPoseRuntime()).detector
       const frames: Frame[] = [], ctx = canvas.getContext('2d')!
       const repTracks: Frame[][] = [[], []]
       let lastPoints: Point[] = []
