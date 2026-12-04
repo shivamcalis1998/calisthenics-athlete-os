@@ -194,15 +194,21 @@ export default function WorkoutMode({
     setPoseError('')
     setPoseStatus('loading')
     const edges = [[0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],[9,10],[0,11],[0,12],[11,12],[11,13],[13,15],[15,17],[15,19],[15,21],[17,19],[12,14],[14,16],[16,18],[16,20],[16,22],[18,20],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[27,31],[29,31],[24,26],[26,28],[28,30],[28,32],[30,32]]
-    async function start() {
+    async function start(cpuOnly = false) {
       try {
         const importModule = new Function('url', 'return import(url)') as (url: string) => Promise<any>
         const { FilesetResolver, PoseLandmarker } = await importModule('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs')
         const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm')
         const baseOptions = { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }
-        try { detector = await PoseLandmarker.createFromOptions(files, { baseOptions: { ...baseOptions, delegate: 'GPU' }, runningMode: 'VIDEO', numPoses: 1 }) }
-        catch { detector = await PoseLandmarker.createFromOptions(files, { baseOptions: { ...baseOptions, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 }) }
+        const create = (delegate: 'CPU' | 'GPU') => PoseLandmarker.createFromOptions(files, { baseOptions: { ...baseOptions, delegate }, runningMode: 'VIDEO', numPoses: 1 })
+        if (cpuOnly) detector = await create('CPU')
+        else {
+          try { detector = await create('GPU') }
+          catch { cpuOnly = true; detector = await create('CPU') }
+        }
         if (cancelled) { detector?.close(); return }
+        setPoseStatus('searching')
+        shownStatus = 'searching'
         const draw = () => {
           if (cancelled) return
           const video = coachVideoRef.current, canvas = coachOverlayRef.current
@@ -215,11 +221,19 @@ export default function WorkoutMode({
               let points: Array<{ x: number; y: number; visibility?: number }> | undefined
               try { points = detector?.detectForVideo(video, performance.now()).landmarks?.[0] }
               catch (error) {
+                poseLandmarksRef.current = null
+                if (!cpuOnly) {
+                  detector?.close()
+                  detector = undefined
+                  setPoseStatus('loading')
+                  void start(true)
+                  return
+                }
                 const message = error instanceof Error ? error.message : 'Pose tracking failed.'
                 setPoseError(message.slice(0, 180)); setPoseStatus('unavailable'); return
               }
               poseLandmarksRef.current = points && points.length >= 33 ? points.slice(0, 33).map(point => ({ x: point.x, y: point.y, visibility: point.visibility ?? 0 })) : null
-              const visible = Boolean(points && points.length >= 33 && [11,12,13,14,15,16,23,24].some(index => (points?.[index]?.visibility ?? 0) > 0.35))
+              const visible = Boolean(points && points.length >= 33 && points.some(p => (p.visibility ?? 1) >= 0.35 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1))
               const nextStatus = visible ? 'tracking' : 'searching'
               if (shownStatus !== nextStatus) { shownStatus = nextStatus; setPoseStatus(nextStatus) }
               if (visible && points) {
@@ -766,8 +780,10 @@ export default function WorkoutMode({
 
             {coachCameraOn && <section aria-label="Workout camera" className="fixed inset-0 z-50 flex h-[100dvh] flex-col overflow-hidden bg-black text-left">
               <div className="relative min-h-0 flex-1 bg-black">
-                <video ref={coachVideoRef} style={{ transform: mirrorPreview ? "scaleX(-1)" : undefined }} autoPlay muted playsInline className="h-full w-full object-cover sm:object-contain" aria-label="Workout form coach camera preview" />
-                <canvas ref={coachOverlayRef} style={{ transform: mirrorPreview ? "scaleX(-1)" : undefined }} className="pointer-events-none absolute inset-0 h-full w-full object-cover sm:object-contain" aria-hidden="true" />
+                <div className="absolute inset-0 isolate overflow-hidden" style={{ transform: mirrorPreview ? 'scaleX(-1)' : undefined }}>
+                  <video ref={coachVideoRef} autoPlay muted playsInline className="absolute inset-0 z-0 h-full w-full object-cover sm:object-contain" aria-label="Workout form coach camera preview" />
+                  <canvas ref={coachOverlayRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full object-cover sm:object-contain" aria-hidden="true" />
+                </div>
                 <canvas ref={coachCaptureRef} className="hidden" />
                 <div className="absolute left-[max(.75rem,env(safe-area-inset-left))] top-[max(.75rem,env(safe-area-inset-top))] flex gap-2">
                   <button type="button" onClick={() => setCoachCameraOn(false)} className="inline-flex h-11 items-center gap-1 rounded-lg border border-white/30 bg-black/80 px-2 text-xs font-semibold text-white">
