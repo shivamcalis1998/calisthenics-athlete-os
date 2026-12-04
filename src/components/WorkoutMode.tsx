@@ -7,11 +7,11 @@
 // your best (dips, pull-ups, holds…) so the Dashboard + Progress update.
 // Exactly one viewport tall; controls always visible.
 // ============================================================================
-import { combineForm } from '@/lib/formHistory'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icons } from '@/components/icons'
 import { ExerciseMedia } from '@/components/ExerciseMedia'
+import { hangPosture } from '@/lib/hangPosture'
 import { cacheSet } from '@/lib/cache'
 import { api } from '@/lib/api/client'
 import { flattenExercises, firstNum, parseHold, targetLabel, exerciseMetric, genericMetric, planExerciseVisualMedia, type PlanDay, type FlatExercise } from '@/lib/plan'
@@ -24,65 +24,40 @@ const fmt = (s: number) => {
 const POSE_PART_NAMES = ['nose','left inner eye','left eye','left outer eye','right inner eye','right eye','right outer eye','left ear','right ear','left mouth','right mouth','left shoulder','right shoulder','left elbow','right elbow','left wrist','right wrist','left pinky','right pinky','left index finger','right index finger','left thumb','right thumb','left hip','right hip','left knee','right knee','left ankle','right ankle','left heel','right heel','left foot','right foot']
 function exerciseLandmarkIds(name: string) {
   const n = name.toLowerCase()
+  if (/wrist/.test(n)) return [11,12,13,14,15,16,19,20]
   if (/squat|lunge|step.?up|pistol|calf|jump|leg extension|leg curl/.test(n)) return [23,24,25,26,27,28]
   if (/dead hang|scap|pull.?up|chin.?up|muscle.?up|front lever|back lever/.test(n)) return [11,12,13,14,15,16,23,24]
   if (/push.?up|plank|planche|burpee|dip|press|handstand/.test(n)) return [11,12,13,14,15,16,23,24,27,28]
   return [11,12,13,14,15,16,23,24,25,26,27,28]
 }
-type PosePoint = { x: number; y: number; visibility: number }
-function localPoseFormScore(name: string, points: PosePoint[] | null) {
-  if (!points) return null
-  const n = name.toLowerCase()
-  const visible = (id: number) => (points[id]?.visibility ?? 0) >= 0.45
-  const angle = (a: number, b: number, c: number) => {
-    const v1 = { x: points[a].x - points[b].x, y: points[a].y - points[b].y }
-    const v2 = { x: points[c].x - points[b].x, y: points[c].y - points[b].y }
-    const dot = v1.x * v2.x + v1.y * v2.y
-    const mag = Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y)
-    return mag ? Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI : null
-  }
-  const scores: number[] = []
-  const pairedAngle = (left: [number, number, number], right: [number, number, number]) => {
-    if (left.every(visible) && right.every(visible)) {
-      const a = angle(...left), b = angle(...right)
-      if (a != null && b != null) scores.push(Math.max(0, 100 - Math.abs(a - b) * 0.8))
-    }
-  }
-  const levelScore = (left: number, right: number) => {
-    if (visible(left) && visible(right)) scores.push(Math.max(0, 100 - Math.abs(points[left].y - points[right].y) * 350))
-  }
-  if (/squat|lunge|step.?up|pistol|calf|jump|leg extension|leg curl/.test(n)) {
-    pairedAngle([23,25,27], [24,26,28]); levelScore(23, 24)
-  } else if (/dead hang|scap|pull.?up|chin.?up|muscle.?up|front lever|back lever/.test(n)) {
-    const hanging = /dead hang|scap/.test(n)
-    if (hanging) {
-      // A hang requires both hands overhead; shoulder symmetry alone must never
-      // make a seated or cropped pose look like a good dead hang.
-      if (![11,12,13,14,15,16,23,24].every(visible)) return null
-      const torsoLength = Math.max(0.08, Math.hypot((points[11].x + points[12].x - points[23].x - points[24].x) / 2, (points[11].y + points[12].y - points[23].y - points[24].y) / 2))
-      for (const [shoulder, elbow, wrist] of [[11,13,15], [12,14,16]] as const) {
-        const overheadRatio = (points[shoulder].y - points[wrist].y) / torsoLength
-        scores.push(Math.max(0, Math.min(100, overheadRatio / 0.4 * 100)))
-        if (/dead hang/.test(n)) {
-          const elbowAngle = angle(shoulder, elbow, wrist)
-          if (elbowAngle != null) scores.push(Math.max(0, Math.min(100, (elbowAngle - 105) / 0.65)))
-        }
-      }
-      pairedAngle([11,13,15], [12,14,16]); levelScore(11, 12)
-    } else {
-      pairedAngle([11,13,15], [12,14,16]); levelScore(11, 12)
-    }
-  } else if (/push.?up|plank|planche|burpee|dip|press|handstand/.test(n)) {
-    pairedAngle([11,13,15], [12,14,16]); levelScore(11, 12)
-    if ([11,23,27].every(visible)) { const bodyLine = angle(11, 23, 27); if (bodyLine != null) scores.push(Math.max(0, 100 - Math.abs(180 - bodyLine) * 1.4)) }
-    if ([12,24,28].every(visible)) { const bodyLine = angle(12, 24, 28); if (bodyLine != null) scores.push(Math.max(0, 100 - Math.abs(180 - bodyLine) * 1.4)) }
-  } else {
-    pairedAngle([11,13,15], [12,14,16]); pairedAngle([23,25,27], [24,26,28])
-    levelScore(11, 12); levelScore(23, 24)
-  }
-  return scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : null
-}
 const todayIso = () => new Date().toISOString().slice(0, 10)
+
+type PosePoint = { x: number; y: number; visibility: number }
+function visiblePoint(point?: PosePoint) {
+  return !!point && point.visibility >= 0.45 && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1
+}
+
+function livePoseCue(name: string, points: PosePoint[], visible: number[], aspect: number) {
+  const groups: [string, number[]][] = /squat|lunge|pistol|step.?up|leg curl|jump/i.test(name)
+    ? [['Knee', [23, 25, 27]]]
+    : /plank/i.test(name) ? [['Hip', [11, 23, 27]]] : [['Elbow', [11, 13, 15]], ['Knee', [23, 25, 27]]]
+  for (const [label, joints] of groups) {
+    const sides = [0, 1].map(side => joints.map(id => id + side))
+      .filter(ids => ids.every(id => visible.includes(id)))
+      .sort((a, b) => Math.min(...b.map(id => points[id].visibility)) - Math.min(...a.map(id => points[id].visibility)))
+    if (!sides.length) continue
+    const [a, b, c] = sides[0].map(id => points[id])
+    if (/dead hang|scapular hang/i.test(name) && label === 'Elbow' && c.y > a.y + 0.04)
+      return 'For the hang, reach overhead toward the bar.'
+    const ax = (a.x - b.x) * aspect, ay = a.y - b.y
+    const cx = (c.x - b.x) * aspect, cy = c.y - b.y
+    const scale = Math.hypot(ax, ay) * Math.hypot(cx, cy)
+    if (scale < 0.001) continue
+    const degrees = Math.acos(Math.max(-1, Math.min(1, (ax * cx + ay * cy) / scale))) * 180 / Math.PI
+    return `${label} angle about ${Math.round(degrees / 5) * 5}°`
+  }
+  return `Tracking ${POSE_PART_NAMES[visible[0]]} and ${POSE_PART_NAMES[visible[1]]}.`
+}
 
 function beep(f: number, ms: number) {
   try {
@@ -93,26 +68,7 @@ function beep(f: number, ms: number) {
   } catch { /* no audio */ }
 }
 
-interface FormTotals { ms: number; weighted: number; observed: number; good: number }
-interface SetRecord { set: number; reps?: number; weightKg?: number; holdSeconds?: number; form?: FormTotals }
-
-function repJoint(name: string) {
-  if (/scap|hold|negative|pulse|jump|\+| to /i.test(name)) return null
-  if (/squat/i.test(name)) return [23, 25, 27]
-  if (/push.?up|pull.?up|chin.?up|\bdips?\b/i.test(name)) return [11, 13, 15]
-  return null
-}
-
-function repAngle(points: PosePoint[], joints: number[], aspect: number) {
-  for (const side of [0, 1]) {
-    const [a, b, c] = joints.map(i => points[i + side])
-    if (![a,b,c].every(p => p && p.visibility >= 0.6 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) continue
-    const ax = (a.x-b.x)*aspect, ay = a.y-b.y, cx = (c.x-b.x)*aspect, cy = c.y-b.y
-    const scale = Math.hypot(ax, ay)*Math.hypot(cx, cy)
-    if (scale > 0) return Math.acos(Math.max(-1, Math.min(1, (ax*cx+ay*cy)/scale))) * 180 / Math.PI
-  }
-  return null
-}
+interface SetRecord { set: number; reps?: number; weightKg?: number; holdSeconds?: number }
 interface WState {
   i: number; set: number; phase: 'work' | 'rest'; rest: number; restTotal: number
   sw: { running: boolean; remaining: number; endAt: number; targetSeconds: number; pausedByWorkout: boolean }
@@ -144,12 +100,29 @@ export default function WorkoutMode({
   const [coachCameraOn, setCoachCameraOn] = useState(false)
   const [coachInstructions, setCoachInstructions] = useState('')
   const [coachFeedback, setCoachFeedback] = useState<{ feedback: string; score: number | null; status: string; confidence: string; coverage?: { visible: number; total: number; parts: string[] } } | null>(null)
-  const coachTargetScoreRef = useRef(0)
-  const formBySet = useRef(new Map<string, FormTotals>())
-  const aiCoachScoreRef = useRef<number | null>(null)
-  const [displayCoachScore, setDisplayCoachScore] = useState<number | null>(null)
+  const [scoreTarget,setScoreTarget] = useState<number | null>(null)
+  const [displayCoachScore, setDisplayCoachScore] = useState(0)
+  const animatedScore = useRef(0)
+  useEffect(() => {
+    if (!coachCameraOn) {
+      animatedScore.current = 0
+      setDisplayCoachScore(0)
+      return
+    }
+    const target = scoreTarget ?? 0
+    if (animatedScore.current === target) return
+    const timer = window.setInterval(() => {
+      animatedScore.current += Math.sign(target - animatedScore.current)
+      setDisplayCoachScore(animatedScore.current)
+      if (animatedScore.current === target) window.clearInterval(timer)
+    }, 10)
+    return () => window.clearInterval(timer)
+  }, [coachCameraOn, scoreTarget])
   const [coachVoiceOn, setCoachVoiceOn] = useState(false)
+  const quota = useRef({until:0, failures:0})
   const [coachBusy, setCoachBusy] = useState(false)
+  const [liveCue, setLiveCue] = useState('')
+  const [scoreScope, setScoreScope] = useState('Visible form estimate')
   const [coachError, setCoachError] = useState('')
   const [poseStatus, setPoseStatus] = useState<'off' | 'loading' | 'searching' | 'tracking' | 'unavailable'>('off')
   const [poseError, setPoseError] = useState('')
@@ -157,10 +130,9 @@ export default function WorkoutMode({
   const coachCaptureRef = useRef<HTMLCanvasElement>(null)
   const coachOverlayRef = useRef<HTMLCanvasElement>(null)
   const poseLandmarksRef = useRef<Array<{ x: number; y: number; visibility: number }> | null>(null)
-  const activeMovementNameRef = useRef<string | undefined>(undefined)
   const coachFrameBufferRef = useRef<Array<{ image: string; landmarks: Array<{ x: number; y: number; visibility: number }> }>>([])
+  const [mirrorPreview, setMirrorPreview] = useState(true)
   const coachStreamRef = useRef<MediaStream | null>(null)
-  const coachRequestRef = useRef(false)
   const spokenCueRef = useRef({ text: '', at: 0 })
   const lastT = useRef(0)
 
@@ -177,16 +149,19 @@ export default function WorkoutMode({
   const activeMovement = list[W.current.i]
   const activeMovementId = activeMovement?.id
   const activeMovementName = activeMovement?.name
-  activeMovementNameRef.current = activeMovementName
 
   useEffect(() => {
     let cancelled = false
     setCoachInstructions(activeMovement?.notes ?? '')
     void api.catalog().then((catalog) => {
-      const movement = (catalog.exercises ?? []).find((item: any) => item.name?.toLowerCase() === activeMovementName?.toLowerCase())
+      const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      const entries = catalog.exercises ?? []
+      const movement = entries.find((item: ExerciseLibraryItem) => item.id === activeMovementId)
+        ?? entries.find((item: ExerciseLibraryItem) => normalize(item.name) === normalize(activeMovementName ?? ''))
       if (cancelled || !movement) return
       const guide = [
         movement.movement_pattern ? `Movement pattern: ${movement.movement_pattern}` : '',
+        `Track as: ${activeMovement?.metric}.`,
         'How to perform:', movement.instructions,
         ...(movement.instruction_steps?.length ? movement.instruction_steps : exerciseHowToSteps(movement as ExerciseLibraryItem)),
         movement.technique_cues?.length ? `Technique cues: ${movement.technique_cues.join('; ')}` : '',
@@ -218,6 +193,7 @@ export default function WorkoutMode({
       .then((stream) => {
         if (!stream) return
         if (disposed) { stream.getTracks().forEach((track) => track.stop()); return }
+        setMirrorPreview(stream.getVideoTracks()[0]?.getSettings().facingMode !== 'environment')
         coachStreamRef.current = stream
         if (coachVideoRef.current) { coachVideoRef.current.srcObject = stream; void coachVideoRef.current.play().catch(() => undefined) }
       })
@@ -240,8 +216,6 @@ export default function WorkoutMode({
     let raf = 0
     let detector: { detectForVideo: (video: HTMLVideoElement, timestamp: number) => { landmarks?: Array<Array<{ x: number; y: number; visibility?: number }>> }; close: () => void } | undefined
     let lastProcessed = -1
-    let lastLocalScoreAt = 0
-    let lastKey = '', lastAt = 0, phase: 'start' | 'extended' | 'bent' = 'start', repMin = 100
     let shownStatus: 'searching' | 'tracking' = 'searching'
     setPoseError('')
     setPoseStatus('loading')
@@ -271,49 +245,6 @@ export default function WorkoutMode({
                 setPoseError(message.slice(0, 180)); setPoseStatus('unavailable'); return
               }
               poseLandmarksRef.current = points && points.length >= 33 ? points.slice(0, 33).map(point => ({ x: point.x, y: point.y, visibility: point.visibility ?? 0 })) : null
-              if (performance.now() - lastLocalScoreAt >= 180) {
-                lastLocalScoreAt = performance.now()
-                const measured = localPoseFormScore(activeMovementNameRef.current ?? '', poseLandmarksRef.current)
-                const localScore = measured ?? 0
-                const aiScore = aiCoachScoreRef.current
-                const isHang = /dead hang|scap/.test(activeMovementNameRef.current ?? '')
-                const hangHint = 'Hang score needs both arms overhead, with elbows, wrists and hips in frame.'
-                if (isHang && localScore < 55) setCoachError(previous => previous === hangHint ? previous : hangHint)
-                else setCoachError(previous => previous === hangHint ? '' : previous)
-                const nextScore = aiScore == null || (isHang && localScore < 60) ? localScore : Math.round(localScore * 0.65 + aiScore * 0.35)
-                coachTargetScoreRef.current = nextScore
-                const w = W.current, ex = list[w.i]
-                const timed = ex?.metric === 'hold' || ex?.metric === 'duration'
-                if (!ex || measured == null || w.fin || w.paused || w.phase === 'rest' || (timed && !w.sw.running)) {
-                  lastAt = 0
-                  phase = 'start'
-                } else {
-                  const key = JSON.stringify([ex.id, w.set])
-                  const now = performance.now()
-                  const dt = key === lastKey && lastAt && now - lastAt < 750 ? now - lastAt : 0
-                  if (!dt) phase = 'start'
-                  lastKey = key
-                  lastAt = now
-                  const totals = formBySet.current.get(key) ?? { ms: 0, weighted: 0, observed: 0, good: 0 }
-                  totals.ms += dt
-                  totals.weighted += dt * nextScore
-                  formBySet.current.set(key, totals)
-                  const joints = ex.metric === 'reps' && repJoint(ex.name)
-                  const angle = joints && poseLandmarksRef.current ? repAngle(poseLandmarksRef.current, joints, video.videoWidth/video.videoHeight) : null
-                  if (angle == null) phase = 'start'
-                  else {
-                    repMin = Math.min(repMin, nextScore)
-                    if (angle >= 155) {
-                      if (phase === 'bent') {
-                        totals.observed++
-                        if (repMin >= 80) totals.good++
-                      }
-                      phase = 'extended'
-                      repMin = nextScore
-                    } else if (angle <= 100 && phase === 'extended') phase = 'bent'
-                  }
-                }
-              }
               const visible = Boolean(points && points.length >= 33 && [11,12,13,14,15,16,23,24].some(index => (points?.[index]?.visibility ?? 0) > 0.35))
               const nextStatus = visible ? 'tracking' : 'searching'
               if (shownStatus !== nextStatus) { shownStatus = nextStatus; setPoseStatus(nextStatus) }
@@ -357,21 +288,46 @@ export default function WorkoutMode({
 
   useEffect(() => {
     if (!coachCameraOn) return
-    setCoachFeedback(null); setDisplayCoachScore(0); coachTargetScoreRef.current = 0; setCoachError(''); poseLandmarksRef.current = null; coachFrameBufferRef.current = []; aiCoachScoreRef.current = null
+    setCoachFeedback(null); setScoreTarget(null); setCoachError(''); poseLandmarksRef.current = null; coachFrameBufferRef.current = []
     let lastRequestAt = 0
+    let lastVideoTime = -1
+    let lastHadArmEstimate = false
+    let pending = false
+    const controller = new AbortController()
+    setLiveCue('')
+    setScoreScope('Visible form estimate')
+    setCoachBusy(false)
+    let generation = 0
+    let disposed = false
     const timer = window.setInterval(() => {
       const video = coachVideoRef.current, canvas = coachCaptureRef.current
       if (!video || !canvas || video.readyState < 2 || !video.videoWidth) return
       const points = poseLandmarksRef.current
+      const sampleGeneration = generation
       const required = exerciseLandmarkIds(activeMovementName ?? '')
-      const visibleIds = required.filter(index => (points?.[index]?.visibility ?? 0) >= 0.45)
+      const visibleIds = required.filter(index => visiblePoint(points?.[index]))
       if (!points || visibleIds.length < 2) {
+        generation++
         coachFrameBufferRef.current = []
-        coachTargetScoreRef.current = 0
+        setScoreTarget(null)
+        setScoreScope('Waiting for posture')
         setCoachFeedback(null)
-        setCoachError('Body not tracked — move back into frame to resume form scoring.')
+        setLiveCue('Move into view to resume form scoring.')
         return
       }
+      const aspect = video.videoWidth / video.videoHeight
+      const posture = hangPosture(activeMovementName ?? '', points, aspect)
+      setLiveCue(posture?.cue ?? livePoseCue(activeMovementName ?? '', points, visibleIds, aspect))
+      if (posture) {
+        setScoreTarget(posture.score)
+        setScoreScope('Visible arm alignment')
+      } else if (lastHadArmEstimate) {
+        setScoreTarget(null)
+        setScoreScope('Visible form estimate')
+      }
+      lastHadArmEstimate = Boolean(posture)
+      if (pending || Date.now() < quota.current.until || video.currentTime === lastVideoTime) return
+      lastVideoTime = video.currentTime
       canvas.width = 512; canvas.height = Math.round(512 * video.videoHeight / video.videoWidth)
       const context = canvas.getContext('2d')
       if (!context) return
@@ -379,44 +335,50 @@ export default function WorkoutMode({
       const image = canvas.toDataURL('image/jpeg', 0.62).split(',')[1]
       coachFrameBufferRef.current = [...coachFrameBufferRef.current, { image, landmarks: points }].slice(-3)
       const now = Date.now()
-      if (coachFrameBufferRef.current.length < 3 || coachRequestRef.current || now - lastRequestAt < 4000) return
-      coachRequestRef.current = true; lastRequestAt = now
+      if (coachFrameBufferRef.current.length < 3 || now - lastRequestAt < 3000) return
+      pending = true; lastRequestAt = now
       setCoachBusy(true)
       const coverage = { visible: visibleIds.length, total: required.length, parts: visibleIds.map(index => POSE_PART_NAMES[index]) }
       const frames = coachFrameBufferRef.current
-      void fetch('/api/form-coach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exercise: activeMovementName, instructions: coachInstructions, frames, coverage }) })
+      void fetch('/api/form-coach', { method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exercise: activeMovementName, instructions: coachInstructions, frames, coverage }) })
         .then(async (response) => {
           const body = await response.json()
-          if (!response.ok) throw new Error(body.error || 'Live coaching request failed.')
-          const latestPoints = poseLandmarksRef.current
-          const latestVisible = required.filter(index => (latestPoints?.[index]?.visibility ?? 0) >= 0.45).length
-          if (!latestPoints || latestVisible < 2) {
+          if (disposed || sampleGeneration !== generation) return
+          if (response.status === 429) {
+            const failures = quota.current.failures + 1
+            const backoff = Math.min(900, 30 * 2 ** Math.min(failures-1, 5))
+            const until = Date.now() + Math.max(backoff, Number(body.retryAfter) || 0) * 1000
+            quota.current = {until, failures}
             setCoachFeedback(null)
-            setCoachError('Body not tracked — move back into frame to resume form scoring.')
+            setCoachError('Provider quota reached. Continue your workout with pose tracking, or choose another provider in Settings for your next workout.')
             return
           }
+          if (!response.ok) {
+            setCoachError(body.error || 'Live coaching request failed.')
+            return
+          }
+          quota.current = {until:0, failures:0}
+          const latest = poseLandmarksRef.current
+          if (required.filter(index => visiblePoint(latest?.[index])).length < 2) return
+          if (!hangPosture(activeMovementName ?? '', latest ?? [], aspect)) {
+            const score = Number.isFinite(body.score) ? Math.round(Math.max(0, Math.min(100, body.score))) : null
+            setScoreTarget(score)
+            setScoreScope(score == null ? 'Waiting for posture' : body.scope || 'Visible form estimate')
+          }
           setCoachError(''); setCoachFeedback(body)
-          if (Number.isFinite(body.score)) aiCoachScoreRef.current = Math.max(0, Math.min(100, Math.round(body.score)))
         })
-        .catch((error: unknown) => setCoachError(error instanceof Error ? error.message : 'Live coaching request failed.'))
-        .finally(() => { coachRequestRef.current = false; setCoachBusy(false) })
-    }, 700)
-    return () => window.clearInterval(timer)
+        .catch((error: unknown) => {
+          if (disposed || generation !== sampleGeneration) return
+          setCoachError(error instanceof Error ? error.message : 'Live coaching request failed.')
+        })
+        .finally(() => { pending = false; if (!disposed) setCoachBusy(false) })
+    }, 250)
+    return () => { disposed = true; controller.abort(); window.clearInterval(timer) }
   }, [coachCameraOn, coachInstructions, activeMovementId, activeMovementName])
 
-  useEffect(() => { setCoachFeedback(null); setDisplayCoachScore(null); coachTargetScoreRef.current = 0; setCoachError(''); aiCoachScoreRef.current = null; spokenCueRef.current = { text: '', at: 0 } }, [activeMovementId])
+  useEffect(() => { setCoachFeedback(null); setScoreTarget(null); setCoachError(''); spokenCueRef.current = { text: '', at: 0 } }, [activeMovementId])
 
-  useEffect(() => {
-    if (!coachCameraOn) return
-    const timer = window.setInterval(() => {
-      setDisplayCoachScore(current => {
-        const target = coachTargetScoreRef.current
-        if (current == null || current === target) return target
-        return current + (target > current ? 1 : -1)
-      })
-    }, 50)
-    return () => window.clearInterval(timer)
-  }, [coachCameraOn])
+
 
   useEffect(() => {
     if (!coachVoiceOn || !coachFeedback || coachFeedback.status !== 'adjust' || coachFeedback.confidence === 'low' || !('speechSynthesis' in window)) return
@@ -514,9 +476,6 @@ export default function WorkoutMode({
     if (!cur) return
     if (autoHeldSeconds == null) w.notice = undefined
     const rec: SetRecord = { set: w.set }
-    const formKey = JSON.stringify([cur.id, w.set])
-    rec.form = formBySet.current.get(formKey)
-    formBySet.current.delete(formKey)
     if (cur.metric === 'reps' || cur.metric === 'distance') {
       rec.reps = Number(actReps) || firstNum(cur.reps) || 0
       if (actWeight) rec.weightKg = Number(actWeight) || undefined
@@ -553,7 +512,7 @@ export default function WorkoutMode({
       return {
         exerciseId: e.id, name: e.name, metric: e.metric,
         targetSets: e.sets, targetReps: e.reps, targetHold: e.holdSeconds,
-        skipped: recs.length === 0, form: combineForm(recs.map(r => r.form)),
+        skipped: recs.length === 0,
         sets: recs.map((r) => ({ reps: r.reps, weightKg: r.weightKg, holdSeconds: r.holdSeconds, done: true })),
       }
     })
@@ -717,15 +676,6 @@ export default function WorkoutMode({
             {list.map((e) => {
               const dn = w.done.includes(e.id)
               const recs = w.records[e.id] ?? []
-              const totals = recs.reduce((sum, r) => {
-                if (r.form) {
-                  sum.ms += r.form.ms
-                  sum.weighted += r.form.weighted
-                  sum.good += r.form.good
-                  sum.observed += r.form.observed
-                }
-                return sum
-              }, { ms: 0, weighted: 0, good: 0, observed: 0 })
               const detail = recs.length
                 ? recs.map((r) => (r.holdSeconds != null ? `${r.holdSeconds}s` : `${r.reps ?? 0}${r.weightKg ? `×${r.weightKg}kg` : ''}`)).join(', ')
                 : '—'
@@ -734,13 +684,7 @@ export default function WorkoutMode({
                   <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${dn ? 'bg-lime text-ink-900' : 'bg-ink-500 text-muted-soft'}`}>
                     {dn ? <Icons.Check size={13} strokeWidth={3} /> : <Icons.X size={13} />}
                   </span>
-                  <span className="min-w-0 flex-1 text-sm text-white">{e.name}
-                    <small className="block text-muted-soft">{totals.ms > 0
-                      ? `${Math.round(totals.weighted / totals.ms)}% average form · ${(totals.ms / 1000).toFixed(1)}s scored`
-                      : 'No scored time'}</small>
-                    {e.metric === 'reps' && totals.ms > 0 && <small className="block text-muted-soft">{repJoint(e.name)
-                      ? `${totals.good}/${totals.observed} tracked reps met 80% form` : 'Rep quality unavailable'}</small>}
-                  </span>
+                  <span className="min-w-0 flex-1 text-sm text-white">{e.name}</span>
                   <span className="shrink-0 text-[11px] text-muted-soft">{detail}</span>
                 </li>
               )
@@ -824,36 +768,43 @@ export default function WorkoutMode({
               <span className="absolute bottom-3 right-4 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">{w.i + 1} / {list.length}</span>
             </div>}
 
-            {!coachCameraOn && <div className="mt-4 text-center">
+            <div className="mt-4 text-center">
               <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{cur.name}</h2>
               <p className="mt-1.5 text-sm text-muted">Set <b className="text-white">{w.set}</b> of {cur.sets}<span className="px-2 text-white/20">·</span>Target <b className="text-white">{targetLabel(cur)}</b></p>
               <button onClick={() => { setCoachError(''); setCoachCameraOn((on) => !on) }} className={`mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${coachCameraOn ? 'border-red-400/25 bg-red-400/[.07] text-red-200 hover:bg-red-400/10' : 'border-lime/25 bg-lime/[.07] text-lime hover:bg-lime/10'}`}><Icons.Activity size={15} />{coachCameraOn ? 'Turn camera off' : 'Turn on AI form coach'}</button>
+              <p className="mt-1 text-[11px] text-muted">With the camera on, sampled frames go to your selected AI provider for review.</p>
               {!coachCameraOn && coachError && <p role="status" className="mt-2 text-xs text-amber-200">{coachError}</p>}
               <div className="mx-auto mt-3 flex max-w-[180px] gap-1.5" aria-label={`${Math.round(setProgress * 100)} percent of sets completed`}>
                 {Array.from({ length: cur.sets }).map((_, k) => { const n = k + 1; const ok = (w.setsDone[cur.id] || 0) >= n; return <span key={k} className={`h-1.5 flex-1 rounded-full transition-colors ${ok ? 'bg-lime' : n === w.set ? 'bg-white/70' : 'bg-white/15'}`} /> })}
               </div>
-            </div>}
+            </div>
 
             </div>
 
-            {coachCameraOn && <section className="fixed inset-0 z-50 mb-0 flex h-[100dvh] w-screen flex-col overflow-hidden border-0 rounded-none bg-black text-left shadow-xl sm:relative sm:mb-4 sm:h-auto sm:w-full sm:rounded-2xl sm:border sm:border-lime/20">
-              <div className="relative aspect-video bg-black max-sm:flex-1 max-sm:aspect-auto max-sm:min-h-0">
-                <video ref={coachVideoRef} autoPlay muted playsInline className="h-full w-full object-contain max-sm:object-cover" aria-label="Workout form coach camera preview" />
-                <canvas ref={coachOverlayRef} className="pointer-events-none absolute inset-0 h-full w-full object-contain max-sm:object-cover" aria-hidden="true" />
+            {coachCameraOn && <section className="mb-4 w-full overflow-hidden rounded-2xl border border-lime/20 bg-black/30 text-left shadow-xl">
+              <div className="relative aspect-video bg-black">
+                <video ref={coachVideoRef} style={{ transform: mirrorPreview ? "scaleX(-1)" : undefined }} autoPlay muted playsInline className="h-full w-full object-contain" aria-label="Workout form coach camera preview" />
+                <canvas ref={coachOverlayRef} style={{ transform: mirrorPreview ? "scaleX(-1)" : undefined }} className="pointer-events-none absolute inset-0 h-full w-full object-contain" aria-hidden="true" />
                 <canvas ref={coachCaptureRef} className="hidden" />
                 <div className="absolute left-3 top-3 flex gap-2"><span className="rounded-full border border-red-400/30 bg-black/65 px-2.5 py-1 text-[10px] font-bold text-white"><span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-red-400" />CAMERA ON</span><span className="rounded-full border border-white/15 bg-black/65 px-2.5 py-1 text-[10px] font-bold text-white">{poseStatus === 'tracking' ? 'POSE TRACKING' : poseStatus === 'searching' ? 'FINDING BODY…' : poseStatus === 'unavailable' ? 'MARKERS UNAVAILABLE' : 'LOADING MARKERS…'}</span></div>
-                <div className="absolute right-3 top-3 flex flex-col items-end gap-2"><button onClick={() => setCoachCameraOn(false)} className="rounded-lg border border-white/20 bg-black/75 px-3 py-2 text-[11px] font-semibold text-white shadow-lg backdrop-blur-sm">Turn camera off</button><div className="rounded-xl border border-lime/40 bg-black/75 px-3 py-2 text-right shadow-lg backdrop-blur-sm"><p className="text-[9px] font-bold uppercase tracking-wider text-lime">Form score</p><p className="text-2xl font-black leading-none tabular-nums text-white">{displayCoachScore ?? 0}%</p></div></div>
-              </div>
-              <div className="space-y-2.5 p-3.5 max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-10 max-sm:bg-gradient-to-t max-sm:from-black max-sm:via-black/95 max-sm:to-transparent max-sm:px-4 max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:pt-12">
-                <div className="flex items-center justify-between gap-3"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-lime">AI coach · {cur.name}</p><div className="flex items-center gap-2"><button onClick={() => setCoachVoiceOn(value => !value)} className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/80">Voice corrections {coachVoiceOn ? 'on' : 'off'}</button><span className="text-[10px] text-muted">{coachBusy ? 'AI cue…' : coachFeedback ? `${coachFeedback.confidence} confidence` : 'Live pose scoring'}</span></div></div>
-                {poseStatus === 'unavailable' && poseError && <p role="status" className="text-[11px] leading-relaxed text-amber-200">Pose markers could not start: {poseError}</p>}
-                <p aria-live="polite" className={`text-sm leading-relaxed ${coachFeedback?.status === 'adjust' ? 'text-amber-100' : 'text-white'}`}>{coachError || coachFeedback?.feedback || 'Hold a steady camera angle with your full body visible. The coach will check a frame every few seconds.'}</p>
-                <div className="flex items-center gap-2 border-t border-white/10 pt-2 max-sm:mt-1">
-                  <span className="hidden shrink-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px] text-white/80 max-sm:inline-flex">WORKOUT <b className="ml-1 font-mono tabular-nums text-white">{fmt(elapsed())}</b></span>
-                  {w.phase === 'rest' ? <span className="hidden shrink-0 rounded-lg border border-amber-200/20 bg-amber-200/10 px-2.5 py-1.5 text-[10px] text-amber-100 max-sm:inline-flex">REST LEFT <b className="ml-1 font-mono tabular-nums">{fmt(w.rest)}</b></span> : cur.restSeconds > 0 && <span className="hidden shrink-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[10px] text-white/70 max-sm:inline-flex">REST AFTER SET <b className="ml-1 font-mono tabular-nums text-white">{fmt(cur.restSeconds)}</b></span>}
-                  <span className="min-w-0 flex-1 truncate rounded-lg border border-lime/20 bg-lime/5 px-2.5 py-1.5 text-[10px] text-white/80">NEXT <b className="ml-1 font-semibold text-lime">{next?.name ?? 'Workout finish'}</b>{next && <span className="ml-1 text-white/50">· {targetLabel(next)}</span>}</span>
+                <div className="absolute right-3 top-3 rounded-xl border border-lime/40 bg-black/75 px-3 py-2 text-right">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-lime">Form score</p>
+                  <p className="text-2xl font-black leading-none tabular-nums text-white">{displayCoachScore}%</p>
                 </div>
-                <p className="hidden text-[10px] leading-relaxed text-muted sm:block">Camera frames are sent to the AI provider selected in Settings.</p>
+              </div>
+              <div className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between gap-3"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-lime">AI coach · {cur.name}</p><div className="flex items-center gap-2"><button onClick={() => setCoachVoiceOn(value => !value)} className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/80">Voice corrections {coachVoiceOn ? 'on' : 'off'}</button><span className="text-[10px] text-muted">{coachBusy ? 'Analyzing…' : coachFeedback ? `${coachFeedback.confidence} confidence` : 'Waiting for cue'}</span></div></div>
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2">
+                  <span className={`text-2xl font-bold tabular-nums ${displayCoachScore >= 80 ? 'text-lime' : displayCoachScore >= 60 ? 'text-amber-200' : 'text-red-300'}`}>{displayCoachScore}%</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-semibold text-white">{scoreScope} <span className="font-normal text-muted">{coachBusy && ' · updating'}</span></p>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime" style={{ width: displayCoachScore + '%' }} /></div>
+                  </div>
+                </div>
+                {poseStatus === 'unavailable' && poseError && <p role="status" className="text-[11px] leading-relaxed text-amber-200">Pose markers could not start: {poseError}</p>}
+                {liveCue && <p className="text-xs text-white/80"><strong>Live</strong> · {liveCue}</p>}
+                <p aria-live="polite" className={`text-sm leading-relaxed ${coachFeedback?.status === 'adjust' ? 'text-amber-100' : 'text-white'}`}>{coachError || (coachFeedback?.feedback ? `AI cue · ${coachFeedback.feedback}` : coachBusy ? 'Reviewing your movement…' : 'Waiting for a movement sample.')}</p>
+                <p className="text-[10px] leading-relaxed text-muted">Camera frames are sent to the AI provider selected in Settings for coaching.</p>
               </div>
             </section>}
 
@@ -881,7 +832,7 @@ export default function WorkoutMode({
               ) : isTimed ? (
                 <div className="flex flex-col items-center text-center">
                   <div className="flex w-full items-start justify-between gap-3 text-left">
-                    <div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">Hold timer</p><p className="mt-1 text-xs text-muted">Timer completion logs this set for you.</p></div>
+                    <div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">{cur.metric === 'duration' ? 'Exercise timer' : 'Hold timer'}</p><p className="mt-1 text-xs text-muted">Timer completion logs this set for you.</p></div>
                     <label className="flex shrink-0 flex-col items-end gap-1 text-[9px] font-bold uppercase tracking-wider text-muted">Timer length
                       <span className="flex h-9 items-center gap-1 rounded-lg border border-line-strong bg-ink-900/70 px-2 focus-within:border-lime/50">
                         <input type="number" min={1} value={actHold} onChange={(e) => setActHold(e.target.value)} disabled={w.sw.running || w.sw.remaining > 0} aria-label="Hold timer length in seconds" className="h-full w-12 bg-transparent text-right text-sm font-semibold text-white outline-none disabled:opacity-60" />
@@ -889,7 +840,7 @@ export default function WorkoutMode({
                       </span>
                     </label>
                   </div>
-                  <div className="relative mt-3 h-36 w-36">
+                  <div className="relative mt-3 hidden h-36 w-36 sm:block">
                     <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90"><circle cx={60} cy={60} r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={7} /><circle cx={60} cy={60} r={R} fill="none" stroke="#80F02A" strokeWidth={7} strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - (targetSeconds ? countdown / (w.sw.targetSeconds || targetSeconds) : 0))} style={{ transition: 'stroke-dashoffset 250ms linear' }} /></svg>
                     <div className="absolute inset-0 flex flex-col items-center justify-center"><span className="text-[9px] font-bold uppercase tracking-[0.18em] text-muted">{w.sw.running ? 'Hold now' : w.sw.remaining > 0 ? 'Paused' : 'Ready'}</span><span className="mt-1 font-mono text-4xl font-bold tabular-nums tracking-tight text-white">{fmt(countdown)}</span></div>
                   </div>
@@ -905,7 +856,7 @@ export default function WorkoutMode({
                     <button onClick={() => setActReps(String(Math.max(0, (Number(actReps) || 0) - 1)))} aria-label="Decrease reps" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-ink-900/70 text-white hover:bg-white/10"><Icons.Minus size={18} /></button>
                     <div className="flex h-12 w-[88px] items-center justify-center rounded-xl border border-line-strong bg-ink-900/70 focus-within:border-lime/50"><input type="number" min={0} value={actReps} onChange={(e) => setActReps(e.target.value)} aria-label="Completed reps" className="h-full w-full bg-transparent text-center text-2xl font-bold text-white outline-none" /></div>
                     <button onClick={() => setActReps(String((Number(actReps) || 0) + 1))} aria-label="Increase reps" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-ink-900/70 text-white hover:bg-white/10"><Icons.Plus size={18} /></button>
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted">reps</span>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted">{cur.metric === 'distance' ? 'km' : 'reps'}</span>
                     <label className="flex h-12 items-center gap-1 rounded-xl border border-line-strong bg-ink-900/70 px-3 focus-within:border-lime/50"><input type="number" min={0} value={actWeight} onChange={(e) => setActWeight(e.target.value)} placeholder="0" aria-label="Added weight in kilograms" className="h-full w-12 bg-transparent text-center text-base font-semibold text-white outline-none placeholder:text-muted-soft" /><span className="text-xs text-muted">kg</span></label>
                   </div>
                   <button onClick={() => completeSet()} className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-lime-300 to-lime-500 text-sm font-bold text-ink-900 shadow-go transition hover:brightness-105"><Icons.Check size={17} strokeWidth={3} />Complete set {w.set}</button>
@@ -922,6 +873,9 @@ export default function WorkoutMode({
           </div>
         </main>
 
+        {isTimed && w.phase === 'work' && !coachCameraOn && <div className="flex shrink-0 items-center justify-between border-t border-line bg-ink-900 px-4 py-2 pb-[max(.5rem,env(safe-area-inset-bottom))] sm:hidden">
+          <span className="text-xs text-muted">{cur.metric === 'duration' ? 'Exercise timer' : 'Hold timer'}</span><b className="font-mono tabular-nums text-white">{fmt(countdown)}</b>
+        </div>}
         {showList && <div className="absolute inset-0 z-20 flex flex-col bg-ink-900/95 backdrop-blur-xl">
           <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-4 sm:px-6"><div><h4 className="text-base font-bold text-white">Workout plan</h4><p className="mt-0.5 text-xs text-muted">{w.done.length} of {list.length} exercises complete</p></div><button onClick={() => setShowList(false)} aria-label="Close workout plan" className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-ink-700 text-muted"><Icons.X size={18} /></button></div>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-6"><div className="mx-auto max-w-xl">{stepList}</div></div>

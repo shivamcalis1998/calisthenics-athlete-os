@@ -20,30 +20,32 @@ export async function POST(req: Request) {
 
     const prompt = [
       'You are a concise calisthenics form coach analyzing a short sequence of recent frames from a live workout camera.',
-      `Movement being performed: ${exercise.slice(0, 120)}.`,
+      `Planned exercise: ${exercise.slice(0, 120)}. Check what the athlete is actually doing in the visible portion of the movement.`,
       `The athlete’s exercise instructions and technique cues: ${(instructions ?? '').slice(0, 2500) || 'Use standard controlled technique for this named movement.'}`,
-      `The following ${samples.length} images and pose landmark sets are ordered oldest to newest. Visible MediaPipe joint counts: ${visibleJoints.join(', ')} of 33. Landmark order follows the 33-point Pose Landmarker layout; visibility is 0–1. Landmark data by frame: ${JSON.stringify(poses)}.`,
-      'Compare the frames to identify how the visible body is moving and score the latest movement sample. Use only what images and visible landmarks show. Do not guess hidden body positions, count reps, or diagnose injuries.',
-      'Check that the observed setup matches the named exercise. For dead hangs and scapular hangs, both hands must be visibly overhead and the body must be suspended; a seated pose or arms down is not a hang and must receive a low score with a concise correction. Do not award a high score from shoulder symmetry alone.',
+      `The ${samples.length} images are ordered oldest to newest. Visible MediaPipe joint counts per frame: ${visibleJoints.join(', ')} of 33.`,
+      'Compare the frames. Give one brief correction for the latest visible position, or name the specific movement cue the athlete is doing well. Use only what the images show. Do not guess hidden body positions, count reps, or diagnose injuries.',
+      'Base every score and cue on a visible human posture or movement from the instructions. Ignore equipment and background. If only equipment is visible, return unclear with a null score. If the visible posture conflicts with the planned exercise, describe the specific correction.',
+      'For a cropped hang, judge the visible overhead reach or elbow position. Leave legs, grip, and suspension unassessed when hidden. Apply this same visible-cue rule to other exercises. Never use the fraction of joints visible as a form score. Include scope, a short label identifying the observed technique, such as Visible elbow position.',
       `The exercise-specific landmark check sees ${Number(coverage?.visible) || 0} of ${Number(coverage?.total) || 0} relevant joints: ${visibleParts.join(', ') || 'none'}.`,
       'Coach what is visible. If some exercise parts are out of frame but a relevant part is visible, score only the visible technique cues and say which visible part the cue is about. Do not reject the whole frame or give a generic “body is not visible” message.',
-      'Do not penalize unseen movement components. Give score null only when no relevant technique can be judged from the visible body. Never invent a default or neutral score.',
-      'Make the score responsive to the latest frames: change it when visible position or control changes. Do not anchor it to a generic middle score.',
-      'A numeric 0–100 score is a rough estimate of how well the visible technique cues are met; it is not a calibrated accuracy measurement. Return null rather than a made-up value if no relevant part is judgeable.',
-      'Return JSON only with keys feedback (one short actionable cue, ideally under 14 words), score (integer 0–100 or null), status (one of: "good", "adjust", "unclear"), and confidence ("low", "medium", or "high"). Give one cue at most.',
+      'Score the latest visible technique directly from 0 to 100. Give a null score when no relevant technique is judgeable. Return JSON only: feedback (one short actionable cue), score (integer or null), status (good, adjust, unclear), confidence (high, medium, low).' ,
     ].join('\n')
 
-    const {status: upstream, text: raw} = await review(provider,key,prompt,samples.map(s => s.image))
+    const {status: upstream, text: raw, retryAfter} = await review(provider,key,prompt,samples.map(s => s.image))
+    if (upstream === 429) return json({error:'The AI provider has reached a usage limit. Camera tracking is still available.', retryAfter},429)
     if (upstream !== 200 || !raw) return apiError(provider + ' could not complete the review (HTTP ' + upstream + ').', upstream === 429 ? 429 : 502)
     try {
       const parsed = JSON.parse(raw)
       const status = ['good', 'adjust', 'unclear'].includes(parsed.status) ? parsed.status : 'unclear'
       const confidence = ['low', 'medium', 'high'].includes(parsed.confidence) ? parsed.confidence : 'low'
-      const candidateScore = parsed.score == null ? null : Number(parsed.score)
-      const score = status !== 'unclear' && Number(coverage?.visible) >= 2 && Number.isFinite(candidateScore) ? Math.max(0, Math.min(100, Math.round(candidateScore as number))) : null
-      return json({ feedback: String(parsed.feedback || 'Keep the movement controlled.'), score, status, confidence, coverage: { visible: Number(coverage?.visible) || 0, total: Number(coverage?.total) || 0, parts: visibleParts } })
+      const supplied = parsed.score
+      const numeric = typeof supplied === 'number' ? supplied : typeof supplied === 'string' && /^\d+(?:\.\d+)?%?$/.test(supplied.trim()) ? parseFloat(supplied) : NaN
+      const directScore = Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 ? Math.round(numeric) : null
+      const score = status !== 'unclear' && Number(coverage?.visible) >= 2 ? directScore : null
+      const scope = typeof parsed.scope === 'string' ? parsed.scope.trim().slice(0, 60) : ''
+      return json({ feedback: String(parsed.feedback || 'Keep the movement controlled.'), score, scope, status, confidence, coverage: { visible: Number(coverage?.visible) || 0, total: Number(coverage?.total) || 0, parts: visibleParts } })
     } catch {
-      return json({ feedback: raw.slice(0, 300), score: null, status: 'unclear', confidence: 'low' })
+      return json({ feedback: 'The coach could not interpret this sample. Try the movement again.', score: null, status: 'unclear', confidence: 'low' })
     }
   })
 }

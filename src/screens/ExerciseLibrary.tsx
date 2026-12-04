@@ -2,7 +2,7 @@
 
 import { combineForm, formLabel } from '@/lib/formHistory'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api/client'
 import { exercisePrimaryVisual, type ExerciseLibraryItem } from '@/lib/exerciseCatalog'
@@ -89,9 +89,10 @@ export default function ExerciseLibrary() {
   const [trackedSkills, setTrackedSkills] = useState<string[]>([])
   const [progressionBaseline, setProgressionBaseline] = useState<Record<string, boolean[]>>({})
   const [workoutLaunchAt, setWorkoutLaunchAt] = useState(0)
-  const router = useRouter()
   const searchParams = useSearchParams()
-  const query = searchParams.get('q') ?? ''
+  const urlQuery = searchParams.get('q') ?? ''
+  const [query, setQuery] = useState(urlQuery)
+  useEffect(() => { setQuery(urlQuery) }, [urlQuery])
   const category = searchParams.get('category') ?? ''
   const difficulty = searchParams.get('difficulty') ?? ''
   const equipment = searchParams.get('equipment') ?? ''
@@ -100,14 +101,14 @@ export default function ExerciseLibrary() {
   const filterQuery = searchParams.toString()
 
   const setFilter = useCallback((key: string, value: string) => {
-    const next = new URLSearchParams(searchParams.toString())
+    const next = new URLSearchParams(window.location.search)
     if (value) next.set(key, value)
     else next.delete(key)
     const queryString = next.toString()
-    router.replace(queryString ? `/exercises?${queryString}` : '/exercises', { scroll: false })
-  }, [router, searchParams])
+    window.history.replaceState(null, '', queryString ? `/exercises?${queryString}` : '/exercises')
+  }, [])
 
-  const clearFilters = useCallback(() => router.replace('/exercises', { scroll: false }), [router])
+  const clearFilters = useCallback(() => { setQuery(''); window.history.replaceState(null, '', '/exercises') }, [])
 
   useEffect(() => {
     let active = true
@@ -288,7 +289,7 @@ export default function ExerciseLibrary() {
           <label className="relative sm:col-span-2 lg:col-span-3">
             <span className="sr-only">Search exercises</span>
             <Icons.Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-            <Input value={query} onChange={(event) => setFilter('q', event.target.value)} className="pl-9" placeholder="Search exercises, equipment, muscles, or skills" />
+            <Input value={query} onChange={(event) => { setQuery(event.target.value); setFilter('q', event.target.value) }} className="pl-9" placeholder="Search exercises, equipment, muscles, or skills" />
           </label>
           <Select aria-label="Filter by category" value={category} onChange={(event) => setFilter('category', event.target.value)}>
             <option value="">All categories</option>

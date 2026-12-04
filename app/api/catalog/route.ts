@@ -1,3 +1,4 @@
+import { type Metric, trackingMetric } from '@/lib/plan'
 // ============================================================================
 // GET /api/catalog — all GLOBAL reference data (replaces src/data/*.ts).
 // Nothing static: exercises, skill ladders, foods, metric defs, programme
@@ -82,7 +83,7 @@ export async function GET() {
     const userSkillRows = optionalRows(userSkills)
     const skillNameById = new Map((skillRows as { id: string; name?: string }[]).map((s) => [s.id, s.name ?? s.id]))
     ;(userSkillRows as { skill_id: string; name: string }[]).forEach((skill) => skillNameById.set(skill.skill_id, skill.name || skill.skill_id))
-    const exerciseRows = must(exercises) as { id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null; image_url?: string | null; gif_url?: string | null; video_url?: string | null; video_poster_url?: string | null; media_source_url?: string | null; media_license?: string | null }[]
+    const exerciseRows = must(exercises) as { metric: Metric; default_hold?: string; default_reps?: string; id: string; name: string; category?: string; skill_tag?: string | null; skill_tags?: string[] | null; image_url?: string | null; gif_url?: string | null; video_url?: string | null; video_poster_url?: string | null; media_source_url?: string | null; media_license?: string | null }[]
     const categoryLinksByExercise = groupBy(categoryLinks, (link) => link.exercise_id)
     const relationshipsByExercise = new Map<string, Array<{ id: string; relatedId: string; relationship_type: string; direction: 'incoming' | 'outgoing'; notes?: string | null }>>()
     for (const link of relationshipRows as { id: string; source_exercise_id: string; target_exercise_id: string; relationship_type: string; notes?: string | null }[]) {
@@ -172,8 +173,14 @@ export async function GET() {
             rationale: profile?.rationale,
           }
         })
+      const metric = trackingMetric(exercise.name, exercise.metric)
       return {
         ...exercise,
+        metric,
+        ...(metric !== exercise.metric && {
+          default_reps: metric === 'reps' ? exercise.default_reps || '6-10' : null,
+          default_hold: metric === 'hold' || metric === 'duration' ? exercise.default_hold || '10-20' : null,
+        }),
         ...(uploadedMedia ? {
           library_media: {
             image_url: exercise.image_url, gif_url: exercise.gif_url, video_url: exercise.video_url,

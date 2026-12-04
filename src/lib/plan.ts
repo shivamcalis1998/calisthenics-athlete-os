@@ -4,6 +4,16 @@
 // ============================================================================
 export type Metric = 'reps' | 'hold' | 'duration' | 'distance'
 
+export function trackingMetric(name: string, metric: Metric): Metric {
+  const n = name.trim().toLowerCase()
+  if (metric === 'distance' || /\+|\b(amrap|emom|timed|intervals?)\b|\d\s*(sec|min)/.test(n)) return metric
+  if (/\bholds?\b|\bisometric\b/.test(n)) return 'hold'
+  if (/\b(push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|muscle[- ]?ups?|dips?|rows?|squats?|lunges?|raises?|shrugs?|taps?|shifts?|kick[- ]?ups?|negatives?|pulls?|turns?|bail|transitions?|wipers?|circles?|pulses?|dislocates?|cat-cow|lifts?|rocks?|crunch(es)?|curls?|swings?|step[- ]?ups?|jumps?|deadlifts?|thrusts?|kick(s)?|sit[- ]?ups?|walkouts?|toes-to-bar|skin the cat)\b/.test(n)) return 'reps'
+  if (/walking|jogging|running|sprinting|mobility|foam rolling|breathing|recovery|skipping|endurance|routine/.test(n)) return 'duration'
+  if (/\b(planche|maltese|victorian|lever|flag|handstand|stand|balance|plank|hang|support|lean|pose|stretch|manna|l-sit|v-sit|wall sit|pole grip)\b/.test(n) && !/360| to /.test(n)) return 'hold'
+  return metric
+}
+
 export interface PlanVisualMedia {
   image_url?: string | null
   gif_url?: string | null
@@ -91,7 +101,11 @@ export interface FlatExercise extends PlanExercise { sectionName: string }
 
 /** All exercises of a day in order, each tagged with its section name. */
 export function flattenExercises(day: PlanDay): FlatExercise[] {
-  return day.sections.flatMap((s) => s.exercises.map((e) => ({ ...e, sectionName: s.name })))
+  return day.sections.flatMap((s) => s.exercises.map((e) => {
+    const metric = trackingMetric(e.name, e.metric)
+    if (metric === e.metric) return { ...e, sectionName: s.name }
+    return { ...e, metric, reps: metric === 'reps' ? e.reps || '6-10' : undefined, holdSeconds: metric === 'hold' || metric === 'duration' ? e.holdSeconds || '10-20' : undefined, sectionName: s.name }
+  }))
 }
 
 /** First integer in a hold/duration string like "12-20" → 12 (seconds). 0 if none. */

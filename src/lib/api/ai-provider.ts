@@ -48,6 +48,15 @@ export async function review(provider: Provider, key: string, prompt: string, im
     body = {contents:[{parts:[{text:prompt}, ...images.map(data => ({inline_data:{mime_type:'image/jpeg',data}}))]}],generationConfig:{temperature:0.2,responseMimeType:'application/json'}}
   }
   const response = await fetch(url,{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(25000)})
+  if (response.status === 429) {
+    const header = response.headers.get('retry-after')?.trim()
+    const seconds = header && /^\d+(?:\.\d+)?$/.test(header) ? Number(header) : header ? (Date.parse(header)-Date.now())/1000 : 0
+    const payload = await response.json().catch(() => null)
+    const details = payload?.error?.details
+    const hint = Array.isArray(details) ? details.find(d => typeof d?.retryDelay === 'string')?.retryDelay : ''
+    const delay = typeof hint === 'string' && /^\d+(?:\.\d+)?s$/.test(hint) ? parseFloat(hint) : 0
+    return {status:429, text:'', retryAfter: Math.ceil(Math.max(Number.isFinite(seconds) ? Number(seconds) : 0, delay, 1))}
+  }
   if (!response.ok) return { status: response.status, text: '' }
   const result = await response.json()
   const blocks = provider === 'anthropic' ? result.content : result.candidates?.[0]?.content?.parts
